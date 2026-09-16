@@ -1,0 +1,188 @@
+package dev.wikishot.client.export;
+
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+import javax.imageio.ImageIO;
+
+import net.minecraft.client.Minecraft;
+
+import dev.wikishot.WikiShot;
+import dev.wikishot.client.gui.contract.BackgroundSettings;
+import dev.wikishot.client.gui.contract.ExportRequest;
+import dev.wikishot.client.gui.contract.RenderModule;
+import dev.wikishot.client.gui.contract.RenderSubjectSession;
+import dev.wikishot.client.render.CameraState;
+import dev.wikishot.client.render.OffscreenRenderRequest;
+import dev.wikishot.client.render.OffscreenRenderer;
+import dev.wikishot.client.render.RenderEnvironmentGate;
+import dev.wikishot.client.render.RenderedImage;
+
+/** Shared single-image export path used by immediate GUI and queued exports. */
+public final class ExportService {
+
+    private final Minecraft minecraft;
+    private final SilhouetteCameraCalibrator batchCalibrator = new SilhouetteCameraCalibrator();
+
+    public ExportService(Minecraft minecraft) {
+        if (minecraft == null) throw new IllegalArgumentException("Minecraft is required");
+        this.minecraft = minecraft;
+    }
+
+    public ExportResult export(RenderModule module, ExportRequest request, String channel, String correlationId) {
+        return export(module, request, null, batchCalibrator, channel, correlationId);
+    }
+
+    public ExportResult export(RenderModule module, ExportRequest request, RenderSubjectSession borrowedSession,
+        SilhouetteCameraCalibrator calibrationCache, String channel, String correlationId) {
+        long started = System.nanoTime();
+        RenderSubjectSession session = borrowedSession;
+        boolean ownsSession = session == null;
+        Date exportDate = new Date();
+        String runId = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(exportDate) + "-"
+            + safeCorrelation(correlationId);
+        try {
+            validate(module, request, session, calibrationCache);
+            RenderEnvironmentGate.validate(minecraft, runId, channel, request.output.width, request.output.height);
+            if (session == null) session = module.openSession(request.subjectId);
+            SilhouetteCameraCalibrator.Calibration calibration = calibrationCache.resolve(
+                request.moduleId,
+                request.subjectId,
+                session,
+                request.camera,
+                request.output.width,
+                request.output.height,
+                started,
+                true);
+            CameraState camera = calibration
+                .apply(session.resolveCamera(request.camera, request.output.width, request.output.height))
+                .withScreenOffset(request.camera.screenOffsetX, request.camera.screenOffsetY);
+            BackgroundSettings background = request.output.background;
+            OffscreenRenderer.Result rendered = new OffscreenRenderer().render(
+                new OffscreenRenderRequest(
+                    request.output.width,
+                    request.output.height,
+                    camera,
+                    channel,
+                    runId,
+                    background.clearRed(),
+                    background.clearGreen(),
+                    background.clearBlue(),
+                    background.clearAlpha()),
+                session::render);
+            File output = ExportPathResolver.allocatePng(
+                minecraft.mcDataDir,
+                request.moduleId,
+                module.exportFileStem(request.subjectId),
+                exportDate);
+            writeAndVerify(rendered.image, output, request.output.width, request.output.height);
+            long elapsed = System.nanoTime() - started;
+            WikiShot.LOG.info(
+                "Export PASS: channel={}, correlation={}, module={}, subject={}, output={}, size={}x{}, "
+                    + "transparent={}, camera={{azimuth={}, elevation={}, scale={}}}, bytes={}, "
+                    + "timingsMs={{render={}, readback={}, total={}}}",
+                channel,
+                correlationId,
+                request.moduleId,
+                request.subjectId,
+                output.getAbsolutePath(),
+                request.output.width,
+                request.output.height,
+                background.transparent,
+                decimal(request.camera.azimuth),
+                decimal(request.camera.elevation),
+                decimal(request.camera.orthographicScale),
+                output.length(),
+                millis(rendered.renderNanos),
+                millis(rendered.readbackNanos),
+                millis(elapsed));
+            return ExportResult.success(output, elapsed);
+        } catch (VirtualMachineError fatal) {
+            WikiShot.LOG.fatal(
+                "Export JVM-level failure: channel={}, correlation={}, module={}, subject={}",
+                channel,
+                correlationId,
+                request == null ? "?" : request.moduleId,
+                request == null ? "?" : request.subjectId,
+                fatal);
+            throw fatal;
+        } catch (Throwable failure) {
+            long elapsed = System.nanoTime() - started;
+            String summary = summarize(failure);
+            WikiShot.LOG.error(
+                "Export failed: channel={}, correlation={}, module={}, subject={}, elapsedMs={}",
+                channel,
+                correlationId,
+                request == null ? "?" : request.moduleId,
+                request == null ? "?" : request.subjectId,
+                millis(elapsed),
+                failure);
+            return ExportResult.failure(summary, elapsed);
+        } finally {
+            if (ownsSession && session != null) {
+                try {
+                    session.close();
+                } catch (RuntimeException failure) {
+                    WikiShot.LOG.warn("Failed to close export subject session: {}", session.subjectId(), failure);
+                }
+            }
+            if (ownsSession && calibrationCache == batchCalibrator) calibrationCache.clear();
+        }
+    }
+
+    public void clearCalibrationCache() {
+        batchCalibrator.clear();
+    }
+
+    private static void validate(RenderModule module, ExportRequest request, RenderSubjectSession session,
+        SilhouetteCameraCalibrator calibrationCache) {
+        if (module == null || request == null || calibrationCache == null) {
+            throw new IllegalArgumentException("Export module, request and calibration cache are required");
+        }
+        if (!module.descriptor().id.equals(request.moduleId)) {
+            throw new IllegalArgumentException("Export request module does not match the selected module");
+        }
+        if (session != null && !session.subjectId()
+            .equals(request.subjectId)) {
+            throw new IllegalArgumentException("Borrowed session does not match the export subject");
+        }
+    }
+
+    private static void writeAndVerify(RenderedImage rendered, File output, int width, int height) throws IOException {
+        if (!ImageIO.write(rendered.image, "png", output)) throw new IOException("No PNG writer is available");
+        BufferedImage verification = ImageIO.read(output);
+        if (verification == null || verification.getWidth() != width || verification.getHeight() != height) {
+            throw new IOException("PNG verification failed: " + output.getAbsolutePath());
+        }
+    }
+
+    private static String safeCorrelation(String value) {
+        if (value == null) return "export";
+        String safe = value.toLowerCase(Locale.ROOT)
+            .replaceAll("[^a-z0-9._-]+", "-");
+        return safe.isEmpty() ? "export" : safe;
+    }
+
+    private static String summarize(Throwable failure) {
+        Throwable root = failure;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String message = root.getMessage();
+        String summary = root.getClass()
+            .getSimpleName()
+            + (message == null || message.trim()
+                .isEmpty() ? "" : ": " + message.trim());
+        return summary.length() <= 240 ? summary : summary.substring(0, 237) + "...";
+    }
+
+    private static String decimal(double value) {
+        return String.format(Locale.ROOT, "%.3f", value);
+    }
+
+    private static String millis(long nanos) {
+        return String.format(Locale.ROOT, "%.3f", nanos / 1_000_000.0D);
+    }
+}

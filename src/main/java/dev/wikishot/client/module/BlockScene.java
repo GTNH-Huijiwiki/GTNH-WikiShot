@@ -1,0 +1,127 @@
+package dev.wikishot.client.module;
+
+import java.util.List;
+
+import net.minecraft.block.Block;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.biome.BiomeGenBase;
+
+import dev.wikishot.client.render.Bounds3d;
+
+/**
+ * The immutable block data a single render session draws.
+ *
+ * <p>
+ * This is the seam that lets one renderer serve two very different producers. {@link RegionSnapshot} implements
+ * it over a cuboid captured from the live world; {@link SyntheticBlockScene} implements it over a scene a module
+ * assembled itself. Everything downstream — {@link RegionBlockAccess}, {@link RegionSnapshotWorld} and
+ * {@link RegionRenderSession} — reads only this interface, so neither producer needs a renderer of its own and
+ * neither can drift away from the other's face culling, translucency sorting, lighting or TESR isolation.
+ * </p>
+ *
+ * <p>
+ * Coordinates are the producer's own. A scene declares an inclusive <em>content</em> box, which is what gets
+ * drawn, and may answer for a one-block halo around it, which is what neighbour-sensitive rules read. The
+ * renderer translates content coordinates to model space by subtracting the content minimum, so
+ * {@link #renderBounds()} is already expressed in that translated space.
+ * </p>
+ *
+ * <p>
+ * Implementations must be safe to read repeatedly and must not consult the live world at draw time.
+ * </p>
+ */
+interface BlockScene {
+
+    /** Stable identity of the drawn content; used as the session subject id and in every log line. */
+    String sceneId();
+
+    /** Dimension the scene's {@link net.minecraft.world.WorldProvider} should be built from. */
+    int dimensionId();
+
+    int contentMinimumX();
+
+    int contentMinimumY();
+
+    int contentMinimumZ();
+
+    int contentMaximumX();
+
+    int contentMaximumY();
+
+    int contentMaximumZ();
+
+    Block block(int x, int y, int z);
+
+    int metadata(int x, int y, int z);
+
+    /** Packed sky/block brightness before the lighting profile is applied. */
+    int rawBrightness(int x, int y, int z);
+
+    int power(int x, int y, int z, int direction);
+
+    BiomeGenBase biome(int x, int z);
+
+    int worldHeight();
+
+    long worldTime();
+
+    /**
+     * A fixed total world time for renderers that read {@code getTotalWorldTime()}, or {@code -1} to leave the
+     * world's inherited total time alone.
+     *
+     * <p>
+     * {@link #worldTime()} is already fixed for every scene, and a snapshot world answers both clock-day and
+     * total-time questions from it for most renderers. The total time is separate because it is the one
+     * {@code TileEntityBeaconRenderer} scrolls a beam with, and because it is inherited rather than fixed: a
+     * snapshot world is built from the live client world's settings, so its total time keeps advancing and a beam
+     * drawn twice would scroll to two different offsets.
+     * </p>
+     *
+     * <p>
+     * Defaulting to {@code -1} is what keeps this additive: no scene that exists today changes what its
+     * renderers see. Only a scene that asks for a frozen clock gets one.
+     * </p>
+     */
+    default long frozenTotalWorldTime() {
+        return -1L;
+    }
+
+    /** True for the content box and the one-block halo the scene answers for. */
+    boolean containsHalo(int x, int y, int z);
+
+    /** True only inside the drawn content box. */
+    boolean containsContent(int x, int y, int z);
+
+    List<RegionTileEntitySnapshot> tileEntities();
+
+    /**
+     * Entities frozen with the scene, as NBT.
+     *
+     * <p>
+     * Empty by default, which is the honest answer for every producer that has no entities to offer: an
+     * assembled machine preview builds its own blocks and never captures a world, so nothing downstream changes
+     * for it. Only a captured region overrides this.
+     * </p>
+     */
+    default List<RegionEntitySnapshot> entities() {
+        return java.util.Collections.emptyList();
+    }
+
+    /** Model-space bounds the camera frames, already relative to the content minimum. */
+    Bounds3d renderBounds();
+
+    /** Read-only technical details for the GUI debug drawer. */
+    List<String> debugLines();
+
+    /**
+     * Called once per frame, before anything is drawn, with the live TileEntity copies the session holds.
+     *
+     * <p>
+     * A captured region has nothing to do here: its TileEntities are restored once and only read afterwards. A
+     * synthetic scene uses it to re-apply its frozen state, because several native renderers advance their own
+     * TileEntity's animation fields while drawing it. Re-applying before every frame is what keeps two exports
+     * taken at the same settings identical instead of drifting with wall-clock time.
+     * </p>
+     */
+    default void prepareFrame(List<TileEntity> contentTileEntities) {}
+}
