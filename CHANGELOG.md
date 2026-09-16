@@ -1,7 +1,28 @@
 # 变更记录
 
 本文按**玩家能感知的结果**归纳，不记开发流水账，也不列临时构建的 SHA。
-详细调查过程见 [`docs/archive/`](docs/archive/README.md) 与 [`docs/research/`](docs/research/README.md)。
+每次修复的详细调查记录保存在维护者本地，不随本仓库发布；本仓库以 [`README.md`](README.md)
+与本文为准。
+
+---
+
+## v1.0.1
+
+### Added
+
+- **选区截图的信标光柱开关**：选区里捕获到原版信标时，出现「Beacon beam」参数，
+  可把光柱冻结成工作状态。提示会写明捕获到几根、其中几根被选区内的方块挡住。
+- **拼音搜索**：搜索框的中文名可用全拼、拼音首字母或两者的前缀命中
+  （例如「工业注魔矩阵」可用 `gongyezhumojuzhen`、`gyzmjz`、`gy`、`jz`）。
+  匹配由整合包自带的拼音搜索模组完成，与 NEI 搜索框行为一致；WikiShot 不自带拼音词库。
+  该模组是**可选依赖**：缺失、版本不兼容或运行期出错时自动退回原有的
+  中文子串 / 英文名 / 注册 ID / 类名 / 别名搜索，只记录一条日志。
+- **参数面板滚轮翻页**：参数较多的机器不再因面板高度受限而看不到后面的参数。
+
+### Fixed
+
+- GitHub Actions 上的 Java 工具链发现：补上 runner 提供的
+  `JAVA_HOME_<版本>_X64` 环境变量，使 CI 构建不依赖任何本机专用路径。
 
 ---
 
@@ -47,7 +68,7 @@
   Ender IO 全部是可选依赖**：按名反射访问、解析结果缓存、失败只让单个对象不可用，
   缺失时不崩溃。
 - **Thaumcraft 守卫者玻璃**：绘制前重申 render pass，否则该方块的渲染器会什么都不画。
-- **Ender IO 传送机**：见下方 Fixed 与[已知限制第 9 条](docs/known-limitations.md)。
+- **Ender IO 传送机**：见下方 Fixed 与 [README「已知限制」第 8 条](README.md#已知限制)。
 - **Twilight Forest 多部件生物**：复合渲染上下文支持一个主体带多个子部件。
 
 ### Fixed
@@ -81,7 +102,7 @@
 
 ### Known limitations
 
-完整清单见 [`docs/known-limitations.md`](docs/known-limitations.md)。要点：
+完整清单见 [README 的「已知限制」](README.md#已知限制)。要点：
 
 - 不支持光影，且不计划支持；
 - 第三方渲染器不保证全部兼容，尤其是依赖 tick、真实区块或前一个渲染器 GL 状态的；
@@ -98,7 +119,10 @@
 
 ### 关于版本号
 
-发布名为 **v1.0**。构建产物的版本号来自 Git tag；仓库当前最新 tag 仍是 `0.0.1`，
-因此 `build/libs/` 下的 JAR 名为 `wikishot-0.0.1-...`。
-打 `1.0.0` tag 后重新构建即可得到 `wikishot-1.0.0-...`，见
-[`docs/release-checklist.md`](docs/release-checklist.md)。
+构建产物的版本号来自 **Git tag**：在 tag `1.0.1` 上构建得到 `build/libs/wikishot-1.0.1.jar`。
+在未打 tag 的提交上构建，产物会带 `-dirty` 等后缀，那不是发布件。
+
+发版顺序：先把要发布的内容提交并确认 `git status` 干净，再在**该提交**上打 annotated tag
+（`git tag -a <版本> -m "WikiShot <版本>"`），然后从干净检出离线构建一次并核对 JAR 名、
+`mcmod.info` 里展开后的版本与 SHA-256。在 dirty 或未提交的工作树上打 tag，
+tag 会指向不含这些改动的提交，构建结果无法复现。
