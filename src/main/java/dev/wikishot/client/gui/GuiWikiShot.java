@@ -430,6 +430,9 @@ public final class GuiWikiShot extends GuiScreen {
         }
         if (parameterPanel.scrollBackground(mouseX, mouseY, wheel)) return;
         if (parameterPanel.scrollPreset(mouseX, mouseY, wheel)) return;
+        // Subject-parameter paging. Its region is the bottom-right control column, which overlaps neither the preview
+        // nor the subject list, so the existing order below is unchanged.
+        if (subjectParameterPanel.scroll(mouseX, mouseY, wheel)) return;
         if (containsPreview(mouseX, mouseY)) {
             parameterPanel.zoom(wheel);
             return;

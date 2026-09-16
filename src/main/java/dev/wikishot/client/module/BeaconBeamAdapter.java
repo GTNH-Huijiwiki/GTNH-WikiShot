@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.block.Block;
-import net.minecraft.init.Blocks;
+import net.minecraft.block.BlockBeacon;
 import net.minecraft.tileentity.TileEntity;
 
 import dev.wikishot.selection.BlockPosition;
@@ -67,9 +67,43 @@ final class BeaconBeamAdapter {
             BlockPosition position = placed.getKey();
             Block block = placed.getValue();
             positions[index] = position;
-            beaconFlags[index] = block == Blocks.beacon;
+            beaconFlags[index] = block instanceof BlockBeacon;
             blockedFlags[index] = beaconFlags[index] && columnIsCovered(position, maximumY, opaque);
             index++;
+        }
+        return BeaconBeamPlan.scan(positions, beaconFlags, blockedFlags);
+    }
+
+    /** Collects beacons directly from an immutable scene without materialising a second map of a large region. */
+    static BeaconBeamPlan plan(BlockScene scene) {
+        if (scene == null) return BeaconBeamPlan.empty();
+        List<BlockPosition> beacons = new java.util.ArrayList<>();
+        List<Boolean> covered = new java.util.ArrayList<>();
+        for (int x = scene.contentMinimumX(); x <= scene.contentMaximumX(); x++) {
+            for (int y = scene.contentMinimumY(); y <= scene.contentMaximumY(); y++) {
+                for (int z = scene.contentMinimumZ(); z <= scene.contentMaximumZ(); z++) {
+                    if (!(scene.block(x, y, z) instanceof BlockBeacon)) continue;
+                    BlockPosition position = new BlockPosition(x, y, z);
+                    beacons.add(position);
+                    boolean blocked = false;
+                    for (int above = y + 1; above <= scene.contentMaximumY(); above++) {
+                        Block block = scene.block(x, above, z);
+                        if (block != null && block.isOpaqueCube()) {
+                            blocked = true;
+                            break;
+                        }
+                    }
+                    covered.add(Boolean.valueOf(blocked));
+                }
+            }
+        }
+        BlockPosition[] positions = beacons.toArray(new BlockPosition[beacons.size()]);
+        boolean[] beaconFlags = new boolean[positions.length];
+        boolean[] blockedFlags = new boolean[positions.length];
+        java.util.Arrays.fill(beaconFlags, true);
+        for (int index = 0; index < blockedFlags.length; index++) {
+            blockedFlags[index] = covered.get(index)
+                .booleanValue();
         }
         return BeaconBeamPlan.scan(positions, beaconFlags, blockedFlags);
     }

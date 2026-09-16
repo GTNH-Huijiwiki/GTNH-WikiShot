@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockBeacon;
 import net.minecraft.entity.Entity;
 import net.minecraft.init.Blocks;
 import net.minecraft.profiler.Profiler;
@@ -53,14 +54,22 @@ final class MultiblockPreviewWorld extends World {
      * <p>
      * A real build allows enough for the whole machine and treats an overflow as a failure, because a scene
      * missing hatches is a wrong scene. A measurement probe allows only a handful: it needs the controller's own
-     * TileEntity to construct from, and nothing else, and refusing the rest is what makes a probe cheap. Block
-     * placement is unaffected either way, so the fingerprints a probe compares stay valid.
+     * TileEntity to construct from, and nothing else, and refusing the rest is what makes a probe cheap. Most
+     * ordinary block placement is unaffected, but a StructureLib element may verify its freshly-created
+     * TileEntity and remove the block when it is missing. Capability probes that depend on such a block must opt
+     * into the narrow exception they need instead of assuming the cheap world's final block map is complete.
      * </p>
      */
     private final int tileEntityBudget;
+    private final boolean preserveBeaconTileEntities;
     private MultiblockPreviewPlayer previewActor;
 
     MultiblockPreviewWorld(World source, WorldMutationJournal journal, int tileEntityBudget) {
+        this(source, journal, tileEntityBudget, false);
+    }
+
+    MultiblockPreviewWorld(World source, WorldMutationJournal journal, int tileEntityBudget,
+        boolean preserveBeaconTileEntities) {
         super(
             new SaveHandlerMP(),
             "WikiShot Multiblock Preview",
@@ -69,6 +78,7 @@ final class MultiblockPreviewWorld extends World {
             new Profiler());
         this.journal = journal;
         this.tileEntityBudget = tileEntityBudget;
+        this.preserveBeaconTileEntities = preserveBeaconTileEntities;
         this.provider.registerWorld(this);
         this.chunkProvider = createChunkProvider();
     }
@@ -149,7 +159,11 @@ final class MultiblockPreviewWorld extends World {
      */
     private void createNativeTileEntity(BlockPosition position, Block block, int meta) {
         if (!block.hasTileEntity(meta)) return;
-        if (tiles.size() >= tileEntityBudget) {
+        // Some StructureLib elements place a TE block and immediately verify that its native TileEntity exists;
+        // on failure they remove the block again. The ordinary cheap probes deliberately reject excess TEs, but
+        // the beacon-capability probe must preserve beacon TEs or a large structure can erase every beacon before
+        // it is scanned and permanently cache the false answer "no beam switch".
+        if (tiles.size() >= tileEntityBudget && !(preserveBeaconTileEntities && block instanceof BlockBeacon)) {
             journal.recordTileEntityOverflow();
             return;
         }

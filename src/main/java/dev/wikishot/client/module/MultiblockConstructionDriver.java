@@ -1285,7 +1285,7 @@ final class MultiblockConstructionDriver {
         if (access == null) return null;
         if (VanillaBeaconAccess.resolved() == null) return BeaconBeamPlan.empty();
         WorldMutationJournal journal = new WorldMutationJournal(MAX_BLOCK_WRITES);
-        MultiblockPreviewWorld world = new MultiblockPreviewWorld(source, journal, PROBE_TILE_ENTITIES);
+        MultiblockPreviewWorld world = new MultiblockPreviewWorld(source, journal, PROBE_TILE_ENTITIES, true);
         try {
             Object controller = placeController(world, entry, access);
             ItemStack trigger = applyParameters(access, parameters);

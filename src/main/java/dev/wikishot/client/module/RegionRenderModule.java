@@ -44,10 +44,13 @@ public final class RegionRenderModule implements RenderModule {
      * </p>
      */
     static final String INCLUDE_ENTITIES_PARAMETER = "include_entities";
+    static final String BEACON_BEAM_PARAMETER = "beacon_beam";
 
     private RegionSnapshot importedSnapshot;
     private RegionLightingProfile lighting = RegionLightingProfile.BRIGHT_STUDIO;
     private boolean includeEntities = true;
+    private boolean beaconBeam;
+    private BeaconBeamPlan beaconPlan = BeaconBeamPlan.empty();
     private long catalogRevision;
 
     @Override
@@ -102,7 +105,11 @@ public final class RegionRenderModule implements RenderModule {
         if (!CURRENT_SUBJECT_ID.equals(subjectId) || importedSnapshot == null) {
             throw new IllegalArgumentException("Unknown imported region: " + subjectId);
         }
-        return new RegionRenderSession(Minecraft.getMinecraft(), importedSnapshot, lighting, includeEntities);
+        BlockScene scene = importedSnapshot;
+        if (beaconBeam && beaconPlan.supported()) {
+            scene = new BeaconBeamScene(scene, beaconPlan, BeaconBeamState.ON);
+        }
+        return new RegionRenderSession(Minecraft.getMinecraft(), scene, lighting, includeEntities);
     }
 
     /**
@@ -119,14 +126,28 @@ public final class RegionRenderModule implements RenderModule {
         if (!CURRENT_SUBJECT_ID.equals(subjectId) || importedSnapshot == null) {
             return SubjectParameters.empty(subjectId);
         }
+        List<SubjectParameter> definitions = new java.util.ArrayList<>();
         SubjectParameter definition = SubjectParameter.bool(
             INCLUDE_ENTITIES_PARAMETER,
             I18n.format("gui.wikishot.region.parameter.include_entities"),
             I18n.format("gui.wikishot.region.parameter.include_entities.tooltip", importedSnapshot.entityCount),
             true);
+        definitions.add(definition);
         Map<String, String> current = new LinkedHashMap<>();
         current.put(INCLUDE_ENTITIES_PARAMETER, Boolean.toString(includeEntities));
-        return new SubjectParameters(subjectId, catalogRevision, Collections.singletonList(definition), current);
+        if (beaconPlan.supported()) {
+            definitions.add(
+                SubjectParameter.bool(
+                    BEACON_BEAM_PARAMETER,
+                    I18n.format("gui.wikishot.region.parameter.beacon_beam"),
+                    I18n.format(
+                        "gui.wikishot.region.parameter.beacon_beam.tooltip",
+                        beaconPlan.size(),
+                        beaconPlan.blockedCount()),
+                    false));
+            current.put(BEACON_BEAM_PARAMETER, Boolean.toString(beaconBeam));
+        }
+        return new SubjectParameters(subjectId, catalogRevision, definitions, current);
     }
 
     @Override
@@ -134,13 +155,32 @@ public final class RegionRenderModule implements RenderModule {
         if (!CURRENT_SUBJECT_ID.equals(subjectId) || importedSnapshot == null) {
             return ModuleActionResult.failure("Unknown imported region: " + subjectId);
         }
-        if (!INCLUDE_ENTITIES_PARAMETER.equals(parameterId)) {
+        if (!INCLUDE_ENTITIES_PARAMETER.equals(parameterId) && !BEACON_BEAM_PARAMETER.equals(parameterId)) {
             return ModuleActionResult.failure("Unknown region parameter: " + parameterId);
         }
         boolean requested;
         if ("true".equalsIgnoreCase(value)) requested = true;
         else if ("false".equalsIgnoreCase(value)) requested = false;
         else return ModuleActionResult.failure("Not a boolean: " + value);
+        if (BEACON_BEAM_PARAMETER.equals(parameterId)) {
+            if (!beaconPlan.supported()) return ModuleActionResult.failure("Imported region contains no beacons");
+            if (requested == beaconBeam) {
+                return ModuleActionResult.success(I18n.format("gui.wikishot.region.parameter.unchanged"), false);
+            }
+            beaconBeam = requested;
+            catalogRevision++;
+            WikiShot.LOG.info(
+                "Region beacon parameter changed: stage=parameter, enabled={}, beacons={}, covered={}, revision={}",
+                beaconBeam,
+                beaconPlan.size(),
+                beaconPlan.blockedCount(),
+                catalogRevision);
+            return ModuleActionResult.success(
+                I18n.format(
+                    beaconBeam ? "gui.wikishot.region.parameter.beacon_beam.on"
+                        : "gui.wikishot.region.parameter.beacon_beam.off"),
+                true);
+        }
         if (requested == includeEntities) {
             return ModuleActionResult
                 .success(I18n.format("gui.wikishot.region.parameter.include_entities.unchanged"), false);
@@ -167,11 +207,12 @@ public final class RegionRenderModule implements RenderModule {
         if (!CURRENT_SUBJECT_ID.equals(subjectId) || importedSnapshot == null) {
             return ModuleActionResult.failure("Unknown imported region: " + subjectId);
         }
-        if (includeEntities) {
+        if (includeEntities && !beaconBeam) {
             return ModuleActionResult
                 .success(I18n.format("gui.wikishot.region.parameter.include_entities.unchanged"), false);
         }
         includeEntities = true;
+        beaconBeam = false;
         catalogRevision++;
         return ModuleActionResult.success(I18n.format("gui.wikishot.region.parameter.include_entities.on"), true);
     }
@@ -475,6 +516,8 @@ public final class RegionRenderModule implements RenderModule {
                             .getSimpleName() : reason));
             }
             importedSnapshot = candidate;
+            beaconPlan = BeaconBeamAdapter.plan(candidate);
+            beaconBeam = false;
             catalogRevision++;
             WikiShot.LOG.info(
                 "Region snapshot imported into GUI catalog: stage=capture, revision={}, dimension={}, min={}, max={}, size={}x{}x{}, "

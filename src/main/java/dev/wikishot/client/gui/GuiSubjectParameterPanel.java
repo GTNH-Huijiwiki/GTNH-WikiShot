@@ -39,6 +39,8 @@ final class GuiSubjectParameterPanel {
     private static final int ROW_HEIGHT = 18;
     private static final int GAP = 3;
     private static final int ARROW_WIDTH = 14;
+    /** The header line is drawn just above the first row, inside the range the wheel uses to claim the pointer. */
+    private static final int HEADER_OFFSET = 10;
     private static final int RESET_ID = BUTTON_FIRST + ROWS_PER_PAGE;
     private static final int PAGE_PREVIOUS_ID = RESET_ID + 1;
     private static final int PAGE_NEXT_ID = RESET_ID + 2;
@@ -213,6 +215,50 @@ final class GuiSubjectParameterPanel {
         return null;
     }
 
+    /**
+     * Mouse-wheel paging for the parameter rows.
+     *
+     * <p>
+     * This is pure navigation: it changes which page of the same {@link SubjectParameters} snapshot is shown and
+     * nothing else. It never applies a value, never asks the module for a new snapshot and never touches the camera,
+     * the output settings or the export path. The preview is not rebuilt either, because {@code GuiWikiShot} only
+     * re-renders when a revision moves and paging does not move one.
+     * </p>
+     *
+     * <p>
+     * The page buttons keep their own wrap-around behaviour; the wheel deliberately stops at both ends instead, so a
+     * long parameter list cannot be walked in circles by accident.
+     * </p>
+     *
+     * @return true when this panel owns the event, so the host stops dispatching it
+     */
+    boolean scroll(int mouseX, int mouseY, int wheelDelta) {
+        if (wheelDelta == 0) return false;
+        if (!panelVisible || rows.isEmpty()) return false;
+        int pages = pageCount();
+        if (pages <= 1) return false;
+        // A gesture in progress stays intact: rebinding the rows under the pointer would move the row being dragged
+        // onto a different parameter.
+        for (GuiDiscreteSlider slider : sliders) {
+            if (slider.isDragging()) return false;
+        }
+        if (!containsPanel(mouseX, mouseY)) return false;
+        int next = page + (wheelDelta > 0 ? -1 : 1);
+        // At either end the panel still owns the wheel - it just does not move.
+        if (next < 0 || next >= pages) return true;
+        page = next;
+        // Rebind in the same event rather than waiting for the next frame, so the rows, the tooltips and the page
+        // header can never disagree for even one frame.
+        layout();
+        update();
+        return true;
+    }
+
+    /** The panel's own footprint: its header line, the visible rows and the page control underneath them. */
+    private boolean containsPanel(int mouseX, int mouseY) {
+        return mouseX >= left && mouseX < right && mouseY >= top - HEADER_OFFSET && mouseY < top + height();
+    }
+
     private ModuleActionResult invoke(String operation, SubjectParameter definition, String value) {
         try {
             ModuleActionResult result = "reset".equals(operation) ? module.resetSubjectParameters(subjectId)
@@ -266,7 +312,7 @@ final class GuiSubjectParameterPanel {
             ? I18n
                 .format("gui.wikishot.parameter.header_paged", Integer.valueOf(page + 1), Integer.valueOf(pageCount()))
             : I18n.format("gui.wikishot.parameter.header");
-        minecraft.fontRenderer.drawString(header, left, top - 10, 0xB0B0B0);
+        minecraft.fontRenderer.drawString(header, left, top - HEADER_OFFSET, 0xB0B0B0);
     }
 
     private void layout() {

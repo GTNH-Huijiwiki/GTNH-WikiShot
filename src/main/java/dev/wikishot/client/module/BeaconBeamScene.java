@@ -150,6 +150,11 @@ final class BeaconBeamScene implements BlockScene {
     }
 
     @Override
+    public List<RegionEntitySnapshot> entities() {
+        return delegate.entities();
+    }
+
+    @Override
     public Bounds3d renderBounds() {
         return delegate.renderBounds();
     }
