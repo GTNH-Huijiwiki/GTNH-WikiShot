@@ -74,6 +74,9 @@ public final class ExportService {
                     background.clearBlue(),
                     background.clearAlpha()),
                 session::render);
+            // Checked before a path is allocated: a frame that drew nothing must leave no file behind and must
+            // not consume a name in a dump directory, or the next run's report would point at a useless PNG.
+            rejectEmptyRender(rendered.image, request);
             File output = ExportPathResolver.allocatePng(
                 minecraft.mcDataDir,
                 request.moduleId,
@@ -83,7 +86,7 @@ public final class ExportService {
             long elapsed = System.nanoTime() - started;
             WikiShot.LOG.info(
                 "Export PASS: channel={}, correlation={}, module={}, subject={}, output={}, size={}x{}, "
-                    + "transparent={}, camera={{azimuth={}, elevation={}, scale={}}}, bytes={}, "
+                    + "transparent={}, camera={{azimuth={}, elevation={}, scale={}, screenOffset=({},{})}}, bytes={}, "
                     + "timingsMs={{render={}, readback={}, total={}}}",
                 channel,
                 correlationId,
@@ -96,6 +99,8 @@ public final class ExportService {
                 decimal(request.camera.azimuth),
                 decimal(request.camera.elevation),
                 decimal(request.camera.orthographicScale),
+                decimal(request.camera.screenOffsetX),
+                decimal(request.camera.screenOffsetY),
                 output.length(),
                 millis(rendered.renderNanos),
                 millis(rendered.readbackNanos),
@@ -113,13 +118,23 @@ public final class ExportService {
         } catch (Throwable failure) {
             long elapsed = System.nanoTime() - started;
             String summary = summarize(failure);
+            // The camera belongs on the failure line more than on the success one. The most ordinary way for an
+            // export to fail is that it framed nothing, and the term that does that -- the screen offset -- leaves
+            // yaw, pitch and zoom untouched, so a failure without it cannot be told apart from a scene that
+            // rendered nothing at all.
             WikiShot.LOG.error(
-                "Export failed: channel={}, correlation={}, module={}, subject={}, elapsedMs={}",
+                "Export failed: channel={}, correlation={}, module={}, subject={}, elapsedMs={}, "
+                    + "camera={{azimuth={}, elevation={}, scale={}, screenOffset=({},{})}}",
                 channel,
                 correlationId,
                 request == null ? "?" : request.moduleId,
                 request == null ? "?" : request.subjectId,
                 millis(elapsed),
+                request == null ? "?" : decimal(request.camera.azimuth),
+                request == null ? "?" : decimal(request.camera.elevation),
+                request == null ? "?" : decimal(request.camera.orthographicScale),
+                request == null ? "?" : decimal(request.camera.screenOffsetX),
+                request == null ? "?" : decimal(request.camera.screenOffsetY),
                 failure);
             return ExportResult.failure(summary, elapsed);
         } finally {
@@ -158,6 +173,39 @@ public final class ExportService {
         if (verification == null || verification.getWidth() != width || verification.getHeight() != height) {
             throw new IOException("PNG verification failed: " + output.getAbsolutePath());
         }
+    }
+
+    /**
+     * Refuses a frame in which nothing is visible.
+     *
+     * <p>
+     * With a transparent background the framebuffer's alpha channel is the only record of whether any geometry
+     * was submitted, so {@code visiblePixels == 0} means the PNG would be entirely transparent: a file that
+     * satisfies every other check, is written under an ordinary name, and is worthless. The pipeline already
+     * recognises the condition -- {@code SilhouetteCameraCalibrator} logs {@code reason=no-visible-pixels} and
+     * falls back to the bounds camera -- but nothing acted on it, so the file was still written and the run was
+     * still reported as {@code Export PASS}. That made a frame with nothing in it indistinguishable from a
+     * successful export in the log, in the batch report and in the dump index, which is the only channel a user
+     * has for reporting a bad picture. Rejecting here is what keeps those three honest.
+     * </p>
+     *
+     * <p>
+     * An opaque background cannot be checked this way: it fills every pixel, so {@code visiblePixels} is the
+     * whole image however little was drawn. That half is left to the operator's eye, and this method deliberately
+     * does not guess at it -- a false rejection would break a working export, which is worse than a blank one.
+     * </p>
+     */
+    private static void rejectEmptyRender(RenderedImage rendered, ExportRequest request) throws IOException {
+        if (rendered.visiblePixels > 0) return;
+        throw new EmptyRenderException(
+            "no visible pixel was rendered (visible=0, transparent=" + rendered.transparentPixels
+                + ", size="
+                + request.output.width
+                + 'x'
+                + request.output.height
+                + ", transparentBackground="
+                + request.output.background.transparent
+                + "); the scene produced no geometry, or the camera framed none of it");
     }
 
     private static String safeCorrelation(String value) {

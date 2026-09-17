@@ -145,8 +145,12 @@ final class GuiPreviewController implements AutoCloseable {
             state = State.READY;
             observeRenderCost(request, renderNanos);
             WikiShot.LOG.info(
+                // The screen offsets earn their place here: they are the only camera term that can move the whole
+                // subject out of frame while yaw, pitch and zoom stay put, so a log without them cannot tell
+                // "framed nothing" apart from "rendered nothing".
                 "Preview ready: module={}, subject={}, revision={}, renderer={}, size={}x{}, "
-                    + "camera={{yaw={}, pitch={}, orthoHalfHeight={}}}, timingsMs={{prepare={}, render={}}}",
+                    + "camera={{yaw={}, pitch={}, orthoHalfHeight={}, screenOffset=({},{}), target=({},{},{})}}, "
+                    + "timingsMs={{prepare={}, render={}}}",
                 request.moduleId,
                 request.subjectId,
                 activeRevision,
@@ -156,6 +160,11 @@ final class GuiPreviewController implements AutoCloseable {
                 decimal(resolvedCamera.yaw),
                 decimal(resolvedCamera.pitch),
                 decimal(resolvedCamera.orthographicHalfHeight),
+                decimal(resolvedCamera.screenOffsetX),
+                decimal(resolvedCamera.screenOffsetY),
+                decimal(resolvedCamera.targetX),
+                decimal(resolvedCamera.targetY),
+                decimal(resolvedCamera.targetZ),
                 millis(prepareNanos),
                 millis(renderNanos));
         } catch (VirtualMachineError fatal) {
