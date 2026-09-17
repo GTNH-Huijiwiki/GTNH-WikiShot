@@ -235,8 +235,16 @@ final class RegionSnapshot implements BlockScene {
                                     NBTTagCompound nbt = new NBTTagCompound();
                                     tileEntity.writeToNBT(nbt);
                                     boolean content = contains(selection, x, y, z);
-                                    tileEntities
-                                        .add(new RegionTileEntitySnapshot(new BlockPosition(x, y, z), content, nbt));
+                                    // The live tile is only reachable here. Anything its renderer reads but its NBT
+                                    // does not carry has to be taken now or not at all.
+                                    TransientRenderState.Captured carried = TransientRenderState.Registry
+                                        .capture(tileEntity);
+                                    tileEntities.add(
+                                        new RegionTileEntitySnapshot(
+                                            new BlockPosition(x, y, z),
+                                            content,
+                                            nbt,
+                                            carried));
                                     if (content) contentTileEntities++;
                                 } catch (RuntimeException | LinkageError failure) {
                                     tileEntityFailures++;

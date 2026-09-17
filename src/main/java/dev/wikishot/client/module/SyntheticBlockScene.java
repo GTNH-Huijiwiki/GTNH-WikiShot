@@ -128,7 +128,10 @@ final class SyntheticBlockScene implements BlockScene {
             NBTTagCompound nbt = (NBTTagCompound) entry.getValue()
                 .copy();
             frozen.put(position, nbt);
-            snapshots.add(new RegionTileEntitySnapshot(position, containsContent(position), nbt));
+            // No transient render state: a synthetic scene is built in an isolated world that never received a
+            // packet, so there is no client-only state to carry -- unlike a captured region, where the live tile
+            // has been rendering from one all along.
+            snapshots.add(new RegionTileEntitySnapshot(position, containsContent(position), nbt, null));
         }
         this.frozenTileEntities = Collections.unmodifiableMap(frozen);
         this.tileEntities = Collections.unmodifiableList(snapshots);
