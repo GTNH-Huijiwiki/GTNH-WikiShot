@@ -5,9 +5,11 @@ import java.util.Map;
 import net.minecraft.block.Block;
 import net.minecraft.init.Blocks;
 import net.minecraft.tileentity.TileEntity;
-import net.minecraft.world.IBlockAccess;
+import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
 import net.minecraftforge.common.util.ForgeDirection;
+
+import com.gtnewhorizons.angelica.api.IBlockAccessExtended;
 
 import dev.wikishot.selection.BlockPosition;
 
@@ -42,17 +44,44 @@ import dev.wikishot.selection.BlockPosition;
  * reading the captured halo, so boundary face lighting, grass/water tint and TileEntity-driven textures are
  * unchanged. The separate {@link RegionSnapshotWorld} handed to TESRs also keeps the full halo view.
  * </p>
+ *
+ * <p>
+ * It also answers <em>which world it is</em>, which is not a geometry question. Some third-party renderers keep
+ * client-side state in a table indexed by the world instance and look it up by asking the block access they were
+ * handed — GregTech's block renderer does exactly this for its overlay layer. Answering with the session's own
+ * {@link RegionSnapshotWorld} is what lets such a renderer find the state that was registered against this scene,
+ * and the answer has to be that <em>instance</em> and not an equivalent one: the table compares keys by identity,
+ * so an equal-but-different world would be a silent miss and a picture missing its overlay.
+ * </p>
  */
-final class RegionBlockAccess implements IBlockAccess {
+final class RegionBlockAccess implements IBlockAccessExtended {
 
     private final BlockScene scene;
     private final RegionLightingProfile lighting;
     private final Map<BlockPosition, TileEntity> tileEntities;
+    /** The one world this view is of, and the same instance every TileEntity in it was given. */
+    private final RegionSnapshotWorld snapshotWorld;
 
-    RegionBlockAccess(BlockScene scene, RegionLightingProfile lighting, Map<BlockPosition, TileEntity> tileEntities) {
+    RegionBlockAccess(BlockScene scene, RegionLightingProfile lighting, Map<BlockPosition, TileEntity> tileEntities,
+        RegionSnapshotWorld snapshotWorld) {
         this.scene = scene;
         this.lighting = lighting;
         this.tileEntities = tileEntities;
+        this.snapshotWorld = snapshotWorld;
+    }
+
+    /**
+     * The world this geometry view belongs to.
+     *
+     * <p>
+     * Not consulted by anything that draws a face; it exists for renderers that keep per-world client state. The
+     * instance returned is the session's own snapshot world, the same one handed to every TileEntity and to the
+     * TESR dispatcher, never the live client world.
+     * </p>
+     */
+    @Override
+    public World getWorld() {
+        return snapshotWorld;
     }
 
     @Override

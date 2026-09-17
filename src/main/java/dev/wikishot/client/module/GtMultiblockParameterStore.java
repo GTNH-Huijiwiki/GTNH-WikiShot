@@ -91,6 +91,17 @@ final class GtMultiblockParameterStore {
 
     static final int BEACON_OFF = BeaconBeamState.OFF.value;
     static final int BEACON_ON = BeaconBeamState.ON.value;
+    /**
+     * Which nine-cell rotor overlay state a blade-bearing multiblock is frozen in.
+     *
+     * <p>
+     * Published only for the machines whose controller is in a rotor family, and with the values that family really
+     * has: the large turbines three states, the industrial centrifuge two, the rotor hatch three again, and the row is
+     * built from the capability rather than from a fixed set. Unlike the coil and beam rows it costs no probe — it is
+     * decided from the controller class — so a machine outside these families simply has no row.
+     * </p>
+     */
+    static final String ROTOR_STATE_PARAMETER = "rotor_state";
 
     private static final int[] COIL_VALUES = new int[] { COIL_STOPPED, COIL_WORKING };
     private static final int[] COIL_STOPPED_ONLY = new int[] { COIL_STOPPED };
@@ -136,6 +147,16 @@ final class GtMultiblockParameterStore {
     private final Map<String, Integer> beaconCovered = new ConcurrentHashMap<>();
     /** Subject id to why beams cannot be switched on this client; absent means they can. */
     private final Map<String, String> beaconUnavailable = new ConcurrentHashMap<>();
+    /**
+     * Subject id to the rotor family its controller belongs to; absent means it belongs to none.
+     *
+     * <p>
+     * Presence is a positive fact rather than "we have asked", so unlike {@link #coilSupported} this map may be read
+     * with {@code containsKey}. The answer comes from the controller class, so there is no structure to build, no
+     * probe that can fail, and nothing that would have to be retried on a later open.
+     * </p>
+     */
+    private final Map<String, GtRotorOverlayCapability> rotorCapabilities = new ConcurrentHashMap<>();
     private final Map<String, Map<String, Integer>> values = new ConcurrentHashMap<>();
     private final Map<String, Long> contentRevisions = new ConcurrentHashMap<>();
     private final AtomicLong revisionSource = new AtomicLong();
@@ -235,6 +256,24 @@ final class GtMultiblockParameterStore {
                     chosen.get(BEACON_BEAM_PARAMETER)
                         .intValue()));
         }
+        GtRotorOverlayCapability rotor = rotorCapabilities.get(subjectId);
+        if (rotor != null) {
+            // The row is here because the controller is in a rotor family, and it offers exactly the states that
+            // family has. It stops being switchable when the GregTech entry points themselves are missing, which is
+            // worth saying outright rather than hiding: an absent row would look like a machine without blades.
+            String unavailable = rotorUnavailable(subjectId);
+            boolean switchable = unavailable.isEmpty();
+            definitions.add(
+                rotorSwitch(
+                    switchable ? rotorTooltip(rotor) : rotorUnavailableTooltip(unavailable),
+                    rotor,
+                    switchable));
+            current.put(
+                ROTOR_STATE_PARAMETER,
+                Integer.toString(
+                    chosen.get(ROTOR_STATE_PARAMETER)
+                        .intValue()));
+        }
         if (measurement.variants.length > 1) {
             definitions.add(
                 enumeration(
@@ -291,6 +330,9 @@ final class GtMultiblockParameterStore {
                     .intValue()),
             BeaconBeamState.fromValue(
                 chosen.get(BEACON_BEAM_PARAMETER)
+                    .intValue()),
+            GtRotorState.fromValue(
+                chosen.get(ROTOR_STATE_PARAMETER)
                     .intValue()));
     }
 
@@ -311,6 +353,8 @@ final class GtMultiblockParameterStore {
             .put(COIL_RUNTIME_PARAMETER, Integer.valueOf(pick(stored, COIL_RUNTIME_PARAMETER, coilValues(subjectId))));
         resolved
             .put(BEACON_BEAM_PARAMETER, Integer.valueOf(pick(stored, BEACON_BEAM_PARAMETER, beaconValues(subjectId))));
+        resolved
+            .put(ROTOR_STATE_PARAMETER, Integer.valueOf(pick(stored, ROTOR_STATE_PARAMETER, rotorValues(subjectId))));
 
         resolved.put(VARIANT_PARAMETER, Integer.valueOf(pick(stored, VARIANT_PARAMETER, measurement.variants)));
         for (Map.Entry<String, int[]> channel : measurement.channels.entrySet()) {
@@ -372,6 +416,12 @@ final class GtMultiblockParameterStore {
         if (BEACON_BEAM_PARAMETER.equals(parameterId)) {
             return beaconSwitchable(subjectId) ? BEACON_VALUES : null;
         }
+        if (ROTOR_STATE_PARAMETER.equals(parameterId)) {
+            // Same gating as the coil and beam rows: a machine outside a rotor family has no legal rotor value to
+            // set, and neither has one whose GregTech entry points are missing — the row is there to say so, not to
+            // accept a value it cannot honour.
+            return rotorSwitchable(subjectId) ? rotorValues(subjectId) : null;
+        }
         if (VARIANT_PARAMETER.equals(parameterId)) {
             return measurement.variants.length > 1 ? measurement.variants : null;
         }
@@ -402,7 +452,8 @@ final class GtMultiblockParameterStore {
     private boolean adjustable(String subjectId, Measurement measurement) {
         return measurement.adjustable() || effectIds.containsKey(subjectId)
             || coilRowVisible(subjectId)
-            || beaconRowVisible(subjectId);
+            || beaconRowVisible(subjectId)
+            || rotorRowVisible(subjectId);
     }
 
     /** Legal values of the coil running state: only "stopped" when there is nothing to switch. */
@@ -778,6 +829,140 @@ final class GtMultiblockParameterStore {
     private void refreshRuntimeBlockParameters(World source, GtMultiblockEntry entry) {
         refreshCoil(source, entry);
         refreshBeacon(source, entry);
+        // Never needs the world it is passed: unlike the two above, this one asks the controller's class, not a
+        // built structure, so there is nothing to build and nothing that can fail.
+        refreshRotor(entry);
+    }
+
+    /**
+     * Records which rotor family this machine's controller belongs to, if any, and which block will draw it.
+     *
+     * <p>
+     * Unlike the coil and beacon rows this asks no structure. The controller class is read straight from the live
+     * registry entry, so the answer is available on the first open, costs no build, and cannot be wrong because a
+     * probe happened to fail.
+     * </p>
+     *
+     * <p>
+     * The class that answers and the class that draws are not always the same one: a machine taking a rotor hatch is
+     * recognised by its controller but drawn by the hatch. Both are logged, because "the row is here but a different
+     * block does the drawing" is precisely the thing worth being able to see afterwards.
+     * </p>
+     *
+     * <p>
+     * An unanswerable question must not erase a known answer: when the registry entry cannot be re-read the
+     * previous answer is left alone rather than being replaced by "this machine has no rotor".
+     * </p>
+     */
+    private void refreshRotor(GtMultiblockEntry entry) {
+        GtMultiblockAccess.Resolved access = GtMultiblockAccess.resolved();
+        if (access == null) return;
+        Object prototype = entry.prototype(access);
+        if (prototype == null) return;
+        GtRotorOverlayCapability capability = GtRotorOverlayCapability.of(prototype.getClass());
+        GtRotorOverlayCapability previous = rotorCapabilities.get(entry.subjectId);
+        if (capability == previous) return;
+        if (capability == null) {
+            rotorCapabilities.remove(entry.subjectId);
+        } else {
+            rotorCapabilities.put(entry.subjectId, capability);
+            WikiShot.LOG.info(
+                "GT multiblock rotor overlay available: module={}, subject={}, capability={}, controller={}, "
+                    + "drawnBy={}, states={}",
+                GtMultiblockModule.ID,
+                entry.subjectId,
+                capability.name(),
+                prototype.getClass()
+                    .getName(),
+                capability.targetClassName(),
+                capability.states());
+        }
+        invalidate(entry.subjectId);
+    }
+
+    /**
+     * Whether the rotor row belongs on this machine.
+     *
+     * <p>
+     * {@code containsKey} is the right test here, unlike the coil and beacon rows: the map holds only machines that
+     * are in a rotor family, so absence means "this machine has no rotor overlay", which is a real answer and the
+     * common one.
+     * </p>
+     */
+    private boolean rotorRowVisible(String subjectId) {
+        return rotorCapabilities.containsKey(subjectId);
+    }
+
+    private boolean rotorSwitchable(String subjectId) {
+        return rotorCapabilities.containsKey(subjectId) && rotorUnavailable(subjectId).isEmpty();
+    }
+
+    /**
+     * Why the rotor row cannot be switched on this machine, or {@code ""} when it can.
+     *
+     * <p>
+     * Two questions, not one. The GregTech entry points can be missing outright, and a family's own drawing class can
+     * be missing while those are present — a version that moved {@code MTEHatchTurbine} leaves every machine relying
+     * on the rotor hatch drawing nothing. Asking only the first question would leave the row clickable and produce a
+     * machine with no blades and no explanation.
+     * </p>
+     */
+    private String rotorUnavailable(String subjectId) {
+        GtRotorOverlayCapability capability = rotorCapabilities.get(subjectId);
+        if (capability == null) return "";
+        String entryPoints = GtRotorOverlayAccess.unavailableReason();
+        return entryPoints.isEmpty() ? capability.unavailableReason() : entryPoints;
+    }
+
+    /** Legal rotor states: the family's own set, or only the default when there is nothing to switch. */
+    private int[] rotorValues(String subjectId) {
+        GtRotorOverlayCapability capability = rotorCapabilities.get(subjectId);
+        return capability == null ? new int[] { GtRotorState.DEFAULT.value } : capability.stateValues();
+    }
+
+    /** The rotor row, built from the family's own states so a two-state machine never offers a third. */
+    private static SubjectParameter rotorSwitch(String tooltip, GtRotorOverlayCapability capability,
+        boolean switchable) {
+        List<SubjectParameterOption> options = new ArrayList<>();
+        for (GtRotorState state : capability.states()) {
+            // When the row cannot be switched it still has to name the state the build will produce, so the default
+            // stays listed and the alternatives do not.
+            if (!switchable && state != GtRotorState.DEFAULT) continue;
+            options.add(new SubjectParameterOption(state.optionValue(), rotorLabel(state)));
+        }
+        if (options.isEmpty()) {
+            options
+                .add(new SubjectParameterOption(GtRotorState.DEFAULT.optionValue(), rotorLabel(GtRotorState.DEFAULT)));
+        }
+        return SubjectParameter.enumeration(
+            ROTOR_STATE_PARAMETER,
+            localized("gui.wikishot.multiblock.parameter.rotor_state"),
+            tooltip,
+            options,
+            GtRotorState.DEFAULT.optionValue());
+    }
+
+    private static String rotorLabel(GtRotorState state) {
+        switch (state) {
+            case NONE:
+                return localized("gui.wikishot.multiblock.parameter.rotor_state.none");
+            case SPINNING:
+                return localized("gui.wikishot.multiblock.parameter.rotor_state.spinning");
+            default:
+                return localized("gui.wikishot.multiblock.parameter.rotor_state.idle");
+        }
+    }
+
+    private static String rotorTooltip(GtRotorOverlayCapability capability) {
+        return localized(
+            "gui.wikishot.multiblock.parameter.rotor_state.tooltip",
+            Integer.valueOf(
+                capability.states()
+                    .size()));
+    }
+
+    private static String rotorUnavailableTooltip(String reason) {
+        return localized("gui.wikishot.multiblock.parameter.rotor_state.unavailable", String.valueOf(reason));
     }
 
     /**

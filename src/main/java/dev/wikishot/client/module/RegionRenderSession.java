@@ -153,7 +153,11 @@ final class RegionRenderSession implements RenderSubjectSession {
             .restoreAll(scene.entities(), snapshotWorld, includeEntities, scene.sceneId());
         this.entities = restored.entities;
         this.entityRestoreFailures = restored.failures;
-        this.blockAccess = new RegionBlockAccess(scene, lighting, tileEntitiesByPosition);
+        // The geometry view is the one object third-party block renderers are handed, and a renderer that keeps
+        // state per world asks it which world it is. It is given the session's own snapshot world — the same
+        // instance the TileEntities and the TESR dispatcher were given — because such tables compare world keys by
+        // identity, and an equal-but-different world would be a silent miss.
+        this.blockAccess = new RegionBlockAccess(scene, lighting, tileEntitiesByPosition, snapshotWorld);
         this.bounds = scene.renderBounds();
         WikiShot.LOG.info(
             "Block scene render session opened: subject={}, dimension={}, min=({},{},{}), max=({},{},{}), "
@@ -380,6 +384,20 @@ final class RegionRenderSession implements RenderSubjectSession {
         warnedEmptyRenderers.clear();
         tileEntityFailures.clear();
         entityFailures.clear();
+        // The scene may have registered something outside itself, against the world this session owns — a native
+        // renderer's per-world table, for instance. It is told before the session lets go of that world. The hook
+        // defaults to nothing, so a scene that only holds data is unaffected, and a scene that fails to release
+        // something costs a log line rather than a session that cannot be shut.
+        try {
+            scene.closeScene();
+        } catch (RuntimeException | LinkageError failure) {
+            WikiShot.LOG.error(
+                "Block scene cleanup failed: subject={}, stage=close-scene, scene={}",
+                subjectId(),
+                scene.getClass()
+                    .getName(),
+                failure);
+        }
         lightmap.close();
     }
 

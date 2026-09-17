@@ -55,6 +55,8 @@ final class GtMultiblockAccess {
     static final String CHANNEL_DATA_ACCESSOR = "com.gtnewhorizon.structurelib.alignment.constructable.ChannelDataAccessor";
     static final String STRUCTURE_LIB_API = "com.gtnewhorizon.structurelib.StructureLibAPI";
     static final String RUNNABLE_MACHINE_UPDATE = "gregtech.api.threads.RunnableMachineUpdate";
+    static final String GT_STRUCTURE_CHANNELS = "gregtech.common.misc.GTStructureChannels";
+    static final String BR_CREATIVE_ITEM_SOURCE = "blockrenderer6343.api.utils.CreativeItemSource";
 
     private static final Map<String, Boolean> LOGGED = new ConcurrentHashMap<>();
     private static volatile Resolved resolved;
@@ -127,6 +129,10 @@ final class GtMultiblockAccess {
         private final Method unsetChannelData;
         private final Method isMachineUpdateEnabled;
         private final Method setMachineUpdateEnabled;
+        /** BlockRenderer6343's NEI item resolver; optional, so the formal module still degrades without BR. */
+        private final Object neiCreativeItemSource;
+        /** The official GregTech hatch-selection channel NEI sets to tier 1 before every preview build. */
+        private final String neiHatchChannel;
 
         private Resolved(String failure) {
             this.usable = false;
@@ -159,6 +165,8 @@ final class GtMultiblockAccess {
             this.unsetChannelData = null;
             this.isMachineUpdateEnabled = null;
             this.setMachineUpdateEnabled = null;
+            this.neiCreativeItemSource = null;
+            this.neiHatchChannel = null;
         }
 
         private Resolved(Map<String, Object> parts) {
@@ -192,6 +200,8 @@ final class GtMultiblockAccess {
             this.unsetChannelData = (Method) parts.get("unsetChannelData");
             this.isMachineUpdateEnabled = (Method) parts.get("isMachineUpdateEnabled");
             this.setMachineUpdateEnabled = (Method) parts.get("setMachineUpdateEnabled");
+            this.neiCreativeItemSource = parts.get("neiCreativeItemSource");
+            this.neiHatchChannel = (String) parts.get("neiHatchChannel");
         }
 
         private static Resolved create() {
@@ -209,6 +219,7 @@ final class GtMultiblockAccess {
                 Class<?> channelData = type(CHANNEL_DATA_ACCESSOR);
                 Class<?> structureLibApi = type(STRUCTURE_LIB_API);
                 Class<?> machineUpdate = type(RUNNABLE_MACHINE_UPDATE);
+                Class<?> gtStructureChannels = type(GT_STRUCTURE_CHANNELS);
 
                 parts.put(I_META_TILE_ENTITY, metaTileEntity);
                 parts.put(I_GREGTECH_TILE_ENTITY, gregTechTileEntity);
@@ -259,6 +270,22 @@ final class GtMultiblockAccess {
                 parts.put("unsetChannelData", channelData.getMethod("unsetChannelData", ItemStack.class, String.class));
                 parts.put("isMachineUpdateEnabled", machineUpdate.getMethod("isCurrentThreadEnabled"));
                 parts.put("setMachineUpdateEnabled", machineUpdate.getMethod("setCurrentThreadEnabled", boolean.class));
+                Object hatchChannel = staticField(gtStructureChannels, "HATCH");
+                Object hatchName = gtStructureChannels.getMethod("get")
+                    .invoke(hatchChannel);
+                if (!(hatchName instanceof String) || ((String) hatchName).isEmpty()) {
+                    return new Resolved("GTStructureChannels.HATCH.get() did not return a channel name");
+                }
+                parts.put("neiHatchChannel", hatchName);
+                // Optional by design. When present this is the exact IItemSource NEI uses for
+                // ISurvivalConstructable previews, including predicate-only structure elements.
+                try {
+                    Object neiSource = staticField(type(BR_CREATIVE_ITEM_SOURCE), "instance");
+                    if (itemSource.isInstance(neiSource)) parts.put("neiCreativeItemSource", neiSource);
+                } catch (ClassNotFoundException | NoSuchFieldException | IllegalAccessException | RuntimeException
+                    | LinkageError unavailable) {
+                    // BlockRenderer6343 remains optional; callers retain the construct-first compatibility path.
+                }
                 return new Resolved(parts);
             } catch (ClassNotFoundException missingClass) {
                 return new Resolved("Class not found: " + missingClass.getMessage());
@@ -387,50 +414,81 @@ final class GtMultiblockAccess {
             setMachineUpdateEnabled.invoke(null, Boolean.valueOf(enabled));
         }
 
+        boolean hasNeiCreativeItemSource() {
+            return neiCreativeItemSource != null && neiHatchChannel != null;
+        }
+
+        /** Mirrors GTGuiMultiblockHandler.placeMultiblock before it invokes survivalConstruct. */
+        void applyNeiPreviewDefaults(ItemStack trigger) throws ReflectiveOperationException {
+            setChannelData(trigger, neiHatchChannel, 1);
+        }
+
         /**
          * A creative {@code IItemSource} built as a dynamic proxy, because WikiShot cannot implement a
          * StructureLib interface it does not compile against.
          *
          * <p>
-         * It answers the concrete-stack half of the contract — {@code takeOne(ItemStack, boolean)} and
-         * {@code takeAll(ItemStack, boolean)}, which is what {@code StructureUtility.survivalPlaceBlock} asks —
-         * with "yes, always". It deliberately refuses the predicate half: turning an arbitrary
-         * {@code Predicate<ItemStack>} into a matching stack needs a full item index, and a wrong stack would
-         * place the wrong block. Refusing is the safe answer, but it is not a complete one: an element that only
-         * offers a predicate is <em>skipped</em>, leaving a hole that nothing fills in afterwards.
+         * With BlockRenderer6343 present, the proxy delegates the complete contract to the exact creative source
+         * used by NEI, while observing calls for diagnostics. That source resolves predicate-only elements from
+         * NEI's item list. Without BR, the proxy answers concrete {@code takeOne}/{@code takeAll} requests with
+         * "yes" and refuses predicates: safe, but potentially incomplete.
          * </p>
          *
          * <p>
          * Note that in StructureLib 1.4.42 the concrete-stack methods are themselves default methods that
          * delegate to {@code take(Predicate, boolean, int)}. Only because this is a dynamic proxy — which
          * intercepts default methods too, so their bodies never run — can the two halves answer differently at
-         * all. That asymmetry is exactly why a survival result is treated as possibly incomplete, and why
-         * {@link MultiblockConstructionDriver} never prefers one over a {@code construct} result. The construct
-         * path does not "cover" the skipped elements: it is a different, complete build that replaces the
-         * survival attempt entirely.
+         * all. That fallback asymmetry is why the driver only makes survival authoritative when BR's complete
+         * source is available. The construct path does not "cover" skipped elements: it is a different build,
+         * not a second phase to overlay with survival output.
          * </p>
          */
-        Object createCreativeItemSource() {
+        Object createCreativeItemSource(StructureBuildDiagnostics diagnostics) {
+            final Object delegate = neiCreativeItemSource;
             InvocationHandler handler = new InvocationHandler() {
 
                 @Override
-                public Object invoke(Object proxy, Method method, Object[] arguments) {
+                public Object invoke(Object proxy, Method method, Object[] arguments) throws Throwable {
                     String name = method.getName();
                     Class<?>[] parameters = method.getParameterTypes();
-                    if ("take".equals(name)) return Collections.emptyMap();
-                    if ("takeOne".equals(name) && parameters.length == 2 && parameters[0] == ItemStack.class) {
-                        return Boolean.TRUE;
-                    }
-                    if ("takeAll".equals(name) && parameters.length == 2 && parameters[0] == ItemStack.class) {
-                        return Boolean.TRUE;
-                    }
-                    if ("takeOne".equals(name)) return null;
-                    if ("takeAll".equals(name)) return Boolean.FALSE;
                     if ("equals".equals(name) && arguments != null && arguments.length == 1) {
                         return Boolean.valueOf(proxy == arguments[0]);
                     }
                     if ("hashCode".equals(name)) return Integer.valueOf(System.identityHashCode(proxy));
-                    if ("toString".equals(name)) return "WikiShot creative structure item source";
+                    if ("toString".equals(name)) {
+                        return delegate == null ? "WikiShot creative structure item source"
+                            : "WikiShot diagnostic wrapper around BlockRenderer6343 CreativeItemSource";
+                    }
+                    if (delegate != null) {
+                        boolean concrete = ("takeOne".equals(name) || "takeAll".equals(name)) && parameters.length == 2
+                            && parameters[0] == ItemStack.class;
+                        record(diagnostics, concrete, concrete ? arguments : null);
+                        try {
+                            return method.invoke(delegate, arguments);
+                        } catch (InvocationTargetException failure) {
+                            throw failure.getCause() == null ? failure : failure.getCause();
+                        }
+                    }
+                    if ("take".equals(name)) {
+                        record(diagnostics, false, null);
+                        return Collections.emptyMap();
+                    }
+                    if ("takeOne".equals(name) && parameters.length == 2 && parameters[0] == ItemStack.class) {
+                        record(diagnostics, true, arguments);
+                        return Boolean.TRUE;
+                    }
+                    if ("takeAll".equals(name) && parameters.length == 2 && parameters[0] == ItemStack.class) {
+                        record(diagnostics, true, arguments);
+                        return Boolean.TRUE;
+                    }
+                    if ("takeOne".equals(name)) {
+                        record(diagnostics, false, null);
+                        return null;
+                    }
+                    if ("takeAll".equals(name)) {
+                        record(diagnostics, false, null);
+                        return Boolean.FALSE;
+                    }
                     return defaultReturn(method.getReturnType());
                 }
             };
@@ -438,6 +496,31 @@ final class GtMultiblockAccess {
                 GtMultiblockAccess.class.getClassLoader(),
                 new Class<?>[] { itemSourceType },
                 handler);
+        }
+
+        /**
+         * Notes what the build just asked for, so a truncated walk says where it had got to.
+         *
+         * <p>
+         * Answering is the job; this only writes it down. A diagnostics sink that threw would turn a readable
+         * build into a failed one, so it cannot.
+         * </p>
+         */
+        private static void record(StructureBuildDiagnostics diagnostics, boolean concrete, Object[] arguments) {
+            if (diagnostics == null) return;
+            try {
+                if (!concrete) {
+                    diagnostics.recordPredicateRequest();
+                    return;
+                }
+                Object first = arguments == null || arguments.length == 0 ? null : arguments[0];
+                Object second = arguments == null || arguments.length < 2 ? null : arguments[1];
+                diagnostics.recordConcreteRequest(
+                    first instanceof ItemStack ? (ItemStack) first : null,
+                    Boolean.TRUE.equals(second));
+            } catch (RuntimeException | LinkageError unrecordable) {
+                // Deliberately empty: a diagnostic must never be the reason a structure fails to build.
+            }
         }
 
         private static Object defaultReturn(Class<?> type) {

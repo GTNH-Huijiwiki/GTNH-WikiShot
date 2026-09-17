@@ -20,8 +20,11 @@ import com.mojang.authlib.GameProfile;
  * </p>
  *
  * <p>
- * This player exists only inside a {@link MultiblockPreviewWorld}, is never added to it, never ticks, never
- * receives chat, and cannot be attacked or killed. {@code allowEdit} is the one capability it needs: it is what
+ * This player exists only inside a {@link MultiblockPreviewWorld}, is never added to it, never ticks, and cannot
+ * be attacked or killed. It does receive chat, in the narrow sense that StructureLib and GregTech address their
+ * build explanations to the actor: those are collected into {@link StructureBuildDiagnostics} rather than shown,
+ * because a build that stops early is otherwise indistinguishable from a structure that was always that size.
+ * {@code allowEdit} is the one capability it needs: it is what
  * makes {@code canPlayerEdit} return true without consulting spawn protection or a world border that do not
  * exist here.
  * </p>
@@ -32,6 +35,9 @@ final class MultiblockPreviewPlayer extends EntityPlayer {
         java.util.UUID.nameUUIDFromBytes("WikiShotPreview".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
         "WikiShotPreview");
 
+    /** Why a build stopped where it did. Written during a build, read once afterwards, never acted on. */
+    private final StructureBuildDiagnostics diagnostics = new StructureBuildDiagnostics();
+
     MultiblockPreviewPlayer(World world) {
         super(world, PROFILE);
         this.capabilities.allowEdit = true;
@@ -40,8 +46,14 @@ final class MultiblockPreviewPlayer extends EntityPlayer {
         this.setPosition(0.5D, 65.0D, 0.5D);
     }
 
+    StructureBuildDiagnostics diagnostics() {
+        return diagnostics;
+    }
+
     @Override
-    public void addChatMessage(IChatComponent message) {}
+    public void addChatMessage(IChatComponent message) {
+        diagnostics.recordChatter(message);
+    }
 
     @Override
     public boolean canCommandSenderUseCommand(int permissionLevel, String command) {
@@ -54,7 +66,12 @@ final class MultiblockPreviewPlayer extends EntityPlayer {
     }
 
     @Override
-    public void addChatComponentMessage(IChatComponent message) {}
+    public void addChatComponentMessage(IChatComponent message) {
+        // StructureLib's survival walker addresses the actor through this method, and GregTech's hatch elements
+        // use it to say which machine part they could not find. It is the only channel that explains a truncated
+        // build, so it is collected rather than dropped.
+        diagnostics.recordChatter(message);
+    }
 
     @Override
     public void addStat(net.minecraft.stats.StatBase statistic, int amount) {}

@@ -124,4 +124,22 @@ interface BlockScene {
      * </p>
      */
     default void prepareFrame(List<TileEntity> contentTileEntities) {}
+
+    /**
+     * Called once when a session drawing this scene closes.
+     *
+     * <p>
+     * The counterpart of {@link #prepareFrame}, and defaulted for the same reason: a scene that only holds data has
+     * nothing to take back, and every scene that exists today is such a scene. It exists for the ones that register
+     * something <em>outside</em> themselves while they are being drawn — a client-side table indexed by world, for
+     * instance — because the session owns the world that table is keyed on and is the only thing that knows when
+     * that world stops being drawn.
+     * </p>
+     *
+     * <p>
+     * Implementations must not throw. A scene that fails to release something has already lost the frame it was
+     * drawn in; failing the close would only turn that into a session that cannot be shut.
+     * </p>
+     */
+    default void closeScene() {}
 }

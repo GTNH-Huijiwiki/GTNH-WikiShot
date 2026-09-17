@@ -183,4 +183,9 @@ final class BeaconBeamScene implements BlockScene {
         framesPrepared++;
         beaconsFrozen = BeaconBeamAdapter.apply(plan, state, contentTileEntities);
     }
+
+    @Override
+    public void closeScene() {
+        delegate.closeScene();
+    }
 }

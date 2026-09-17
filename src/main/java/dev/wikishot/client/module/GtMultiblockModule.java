@@ -49,6 +49,15 @@ public final class GtMultiblockModule implements RenderModule {
 
     private final GtMultiblockParameterStore parameters = new GtMultiblockParameterStore();
     private final AtomicLong catalogRevision = new AtomicLong();
+    /**
+     * Built scenes, keyed by subject and by every parameter that shaped the structure.
+     *
+     * <p>
+     * Two sessions of the same machine and parameters get the <em>same</em> object from this map, so whatever is
+     * stored here has to be safe to share. A layer that remembers something about one session — above all, a world
+     * — belongs in {@link #open} instead.
+     * </p>
+     */
     private final Map<String, BlockScene> sceneCache = new LinkedHashMap<String, BlockScene>(16, 0.75F, true) {
 
         private static final long serialVersionUID = 1L;
@@ -144,7 +153,7 @@ public final class GtMultiblockModule implements RenderModule {
             cached = sceneCache.get(cacheKey);
         }
         if (cached != null) {
-            return new RegionRenderSession(minecraft, cached, RegionLightingProfile.BRIGHT_STUDIO);
+            return open(minecraft, cached, entry, structureParameters);
         }
         try {
             MultiblockConstructionDriver.Result result = MultiblockConstructionDriver
@@ -152,7 +161,7 @@ public final class GtMultiblockModule implements RenderModule {
             synchronized (sceneCache) {
                 sceneCache.put(cacheKey, result.scene);
             }
-            return new RegionRenderSession(minecraft, result.scene, RegionLightingProfile.BRIGHT_STUDIO);
+            return open(minecraft, result.scene, entry, structureParameters);
         } catch (MultiblockConstructionDriver.StageFailure failure) {
             WikiShot.LOG.error(
                 "GT multiblock preview failed: module={}, subject={}, stage={}, controller={}, parameters={}, "
@@ -172,6 +181,48 @@ public final class GtMultiblockModule implements RenderModule {
                     String.valueOf(failure.getMessage())),
                 failure);
         }
+    }
+
+    /**
+     * Opens a session on a cached scene, adding the layers that must not live in the cache.
+     *
+     * <p>
+     * The cached scene is shared: a GUI preview and a queue export of the same machine and parameters hold the same
+     * object. So a layer that carries per-session state has to be put on here rather than baked into it, and the
+     * rotor overlay is exactly that — it registers nine cells into a table that is global and indexed by world
+     * instance, and therefore remembers which world it wrote to. Sharing that memory across two sessions on two
+     * different worlds would make the second session mistake the first session's registration for its own, skip its
+     * own, and then unregister the first session's world on close. That reads as a preview with blades and an export
+     * without them.
+     * </p>
+     *
+     * <p>
+     * The other layers stay where they are because they keep no such memory: the beam layer writes only into the
+     * session's own TileEntities, which are rebuilt per session.
+     * </p>
+     */
+    private static RegionRenderSession open(Minecraft minecraft, BlockScene scene, GtMultiblockEntry entry,
+        MultiblockStructureParameters structureParameters) {
+        GtRotorOverlayCapability rotor = rotorCapability(entry);
+        BlockScene sessionScene = rotor == null ? scene
+            : new GtRotorOverlayScene(scene, rotor, structureParameters.rotorState);
+        return new RegionRenderSession(minecraft, sessionScene, RegionLightingProfile.BRIGHT_STUDIO);
+    }
+
+    /**
+     * The rotor family the machine an entry builds belongs to, or {@code null} when it is in none.
+     *
+     * <p>
+     * The live registry object is re-read and its class taken, the same way the build resolves a prototype, so a slot
+     * that has been replaced since the catalog was taken yields no capability rather than another machine's.
+     * {@code null} is the common answer: most multiblocks have no rotor overlay at all.
+     * </p>
+     */
+    private static GtRotorOverlayCapability rotorCapability(GtMultiblockEntry entry) {
+        GtMultiblockAccess.Resolved access = GtMultiblockAccess.resolved();
+        if (access == null) return null;
+        Object prototype = entry.prototype(access);
+        return prototype == null ? null : GtRotorOverlayCapability.of(prototype.getClass());
     }
 
     @Override

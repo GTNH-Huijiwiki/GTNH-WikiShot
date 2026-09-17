@@ -50,6 +50,23 @@ final class MultiblockStructureParameters {
      * </p>
      */
     final BeaconBeamState beaconBeam;
+    /**
+     * Which of a blade-bearing machine's rotor overlay states the structure is frozen in.
+     *
+     * <p>
+     * A fourth kind of thing, and the one that reaches furthest outside this structure: it changes no block and no
+     * metadata, and what it writes is not the machine's NBT but a client-side renderer table keyed by world. It
+     * belongs here all the same, because the rule this class exists for is that anything that changes the picture
+     * changes the cache key — the empty-shell picture and the running one are different pictures of the same
+     * structure, and sharing a cache entry or a PNG between them would be a quiet, wrong export.
+     * </p>
+     *
+     * <p>
+     * Inert on a machine outside the rotor families: the state is carried, the scene is not decorated, and nothing
+     * reads it.
+     * </p>
+     */
+    final GtRotorState rotorState;
 
     MultiblockStructureParameters(int triggerStackSize, Map<String, Integer> channelTiers) {
         this(triggerStackSize, channelTiers, false);
@@ -66,9 +83,15 @@ final class MultiblockStructureParameters {
 
     MultiblockStructureParameters(int triggerStackSize, Map<String, Integer> channelTiers, boolean runningEffect,
         GtCoilRuntimeState coilRuntime, BeaconBeamState beaconBeam) {
+        this(triggerStackSize, channelTiers, runningEffect, coilRuntime, beaconBeam, GtRotorState.DEFAULT);
+    }
+
+    MultiblockStructureParameters(int triggerStackSize, Map<String, Integer> channelTiers, boolean runningEffect,
+        GtCoilRuntimeState coilRuntime, BeaconBeamState beaconBeam, GtRotorState rotorState) {
         this.runningEffect = runningEffect;
         this.coilRuntime = coilRuntime == null ? GtCoilRuntimeState.DEFAULT : coilRuntime;
         this.beaconBeam = beaconBeam == null ? BeaconBeamState.DEFAULT : beaconBeam;
+        this.rotorState = rotorState == null ? GtRotorState.DEFAULT : rotorState;
         this.triggerStackSize = Math.max(1, triggerStackSize);
         Map<String, Integer> sorted = new TreeMap<>();
         if (channelTiers != null) {
@@ -112,6 +135,10 @@ final class MultiblockStructureParameters {
         String beam = beaconBeam.cacheToken();
         if (!beam.isEmpty()) key.append('|')
             .append(beam);
+        // And again: nine cells of rotor overlay cannot share a cache entry with nine cells of plain casing.
+        String rotor = rotorState.cacheToken();
+        if (!rotor.isEmpty()) key.append('|')
+            .append(rotor);
         return key.toString();
     }
 
@@ -135,6 +162,7 @@ final class MultiblockStructureParameters {
         if (runningEffect) summary.append("-fx");
         summary.append(coilRuntime.exportToken());
         summary.append(beaconBeam.exportToken());
+        summary.append(rotorState.exportToken());
         return summary.toString();
     }
 

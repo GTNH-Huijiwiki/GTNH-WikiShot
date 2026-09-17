@@ -29,32 +29,24 @@ import dev.wikishot.selection.BlockPosition;
  * </p>
  *
  * <p>
- * <b>{@code construct(trigger, false)} is the authoritative path.</b> It resolves to
- * {@code IStructureDefinition.buildOrHints(..., hintsOnly = false)}, whose signature takes neither an
- * {@code IItemSource} nor a player: every element writes its own block unconditionally, so the result is the
- * machine's complete structure and nothing can be silently omitted. That is exactly what a static wiki shot
- * needs, and it is why the PCB Factory's attached tier-2 piece arrives here without any coordinate template —
- * the machine places it itself.
+ * <b>The two StructureLib construction entry points are alternatives, not phases.</b> When BlockRenderer6343's
+ * complete creative item resolver is present, an {@code ISurvivalConstructable} is built exactly as NEI builds
+ * it: from an empty world through {@code survivalConstruct}. This matters for machines that deliberately put
+ * different pieces in {@code construct} and {@code survivalConstruct}, or derive their tiers from different
+ * state. Running one after the other can overlay two variants and produce a structure neither entry point asked
+ * for.
  * </p>
  *
  * <p>
- * {@code survivalConstruct} is only a compatibility fallback for a controller whose {@code construct} places
- * nothing, and it is <em>not</em> trusted to be complete. StructureLib routes every survival placement through
- * {@code IItemSource}, and every one of that interface's convenience methods delegates to
- * {@code take(Predicate, boolean, int)}; WikiShot's item source refuses the predicate form, because turning an
- * arbitrary predicate into a matching stack would need a full item index and a wrong guess would place a wrong
- * block. Elements that only expose a predicate are therefore skipped by a survival pass, which leaves holes that
- * nothing later fills in. A survival result that placed some blocks is not evidence that it placed all of them,
- * so it is never preferred over a construct result.
+ * BlockRenderer6343 supplies the missing item-index half of that protocol: its creative source resolves
+ * predicate-only elements from NEI's item list. The dependency remains optional. Without it, WikiShot retains
+ * the older construct-first compatibility path and its deliberately conservative concrete-stack-only source.
  * </p>
  *
  * <p>
- * There is one place the survival machinery is genuinely useful, and it runs <em>after</em> a successful
- * construct rather than instead of it: some elements accept several blocks — a hatch, a bus, an energy input —
- * and {@code placeBlock} cannot choose, so construct leaves the position empty. The fill pass described on
- * {@link #fillRequiredCandidates} asks the structure for its own candidate list and places the first one. It
- * only ever adds, never replaces, because the element's own {@code check} skips positions construct already
- * satisfied.
+ * On that compatibility route only, the old candidate fill remains available for ambiguous hatches and buses.
+ * It is never run after an NEI-compatible survival build, and a failed NEI build falls back to a clean construct
+ * world without an overlay.
  * </p>
  *
  * <p>
@@ -124,7 +116,7 @@ final class MultiblockConstructionDriver {
 
         final BlockScene scene;
         final String constructPath;
-        /** Empty on the authoritative path; why construct was abandoned when the survival fallback was used. */
+        /** Empty on the preferred path; why the driver had to use its compatibility fallback. */
         final String fallbackReason;
         final int structureBlocks;
         final int tileEntities;
@@ -205,10 +197,34 @@ final class MultiblockConstructionDriver {
                     "GregTech machine-update toggle unavailable; structure builds will run with it enabled");
             }
 
-            // The authoritative path. The survival fallback is considered only when this produced nothing at all.
-            Attempt authoritative = attempt(source, entry, parameters, access, false);
+            // Match BlockRenderer6343/NEI when its complete item resolver is available: an
+            // ISurvivalConstructable has two alternative public entry points, not two composable build phases.
+            // Starting with construct and then walking survivalConstruct can overlay two different variants when
+            // the machine derives their tiers from different state (controller NBT versus trigger stack size).
+            boolean neiProtocol = usesNeiSurvivalProtocol(access, entry);
+            String neiFallbackReason = "";
+            if (neiProtocol) {
+                Attempt nei = attempt(source, entry, parameters, access, true, false);
+                if (nei.placedStructure()) {
+                    return finish(entry, nei, "survival-nei", "", parameters, access, started);
+                }
+                neiFallbackReason = nei.failure == null
+                    ? "NEI-compatible survivalConstruct placed no blocks beyond the controller"
+                    : "NEI-compatible survivalConstruct failed: " + describe(nei.failure);
+                WikiShot.LOG.info(
+                    "NEI-compatible structure build produced nothing, trying construct without a fill overlay: "
+                        + "module={}, subject={}, reason={}",
+                    GtMultiblockModule.ID,
+                    entry.subjectId,
+                    neiFallbackReason);
+            }
+
+            // Without BR's complete predicate resolver, retain the established construct-first compatibility
+            // route. If the NEI route itself failed, construct is a clean fallback: never overlay the failed
+            // survival protocol onto it and recreate the mixed-variant state this branch exists to prevent.
+            Attempt authoritative = attempt(source, entry, parameters, access, false, !neiProtocol);
             if (authoritative.constructProducedStructure()) {
-                return finish(entry, authoritative, "construct", "", parameters, access, started);
+                return finish(entry, authoritative, "construct", neiFallbackReason, parameters, access, started);
             }
 
             String fallbackReason = authoritative.failure == null
@@ -226,6 +242,12 @@ final class MultiblockConstructionDriver {
                     access,
                     started);
             }
+            if (neiProtocol) {
+                throw new StageFailure(
+                    STAGE_CONSTRUCT,
+                    neiFallbackReason + "; clean construct fallback also placed nothing (" + fallbackReason + ")",
+                    authoritative.failure);
+            }
             if (!access.isSurvivalConstructable(entry.prototype(access))) {
                 throw new StageFailure(STAGE_CONSTRUCT, fallbackReason, authoritative.failure);
             }
@@ -235,7 +257,7 @@ final class MultiblockConstructionDriver {
                 GtMultiblockModule.ID,
                 entry.subjectId,
                 fallbackReason);
-            Attempt fallback = attempt(source, entry, parameters, access, true);
+            Attempt fallback = attempt(source, entry, parameters, access, true, false);
             if (fallback.placedStructure()) {
                 return finish(entry, fallback, "survival", fallbackReason, parameters, access, started);
             }
@@ -301,9 +323,8 @@ final class MultiblockConstructionDriver {
          * <p>
          * This is an emptiness test and nothing more. It deliberately says nothing about whether the structure is
          * <em>complete</em>, because no cheap test can: a survival pass that skipped every predicate-only element
-         * still places plenty of blocks. Treating "placed more than one block" as proof of completeness is exactly
-         * what would let an incomplete survival result win over the authoritative construct result, so this is
-         * only ever used to reject an attempt that did nothing.
+         * still places plenty of blocks. This method is therefore only an emptiness gate; protocol selection and
+         * item-source capability decide whether the result is authoritative.
          * </p>
          */
         private boolean placedStructure() {
@@ -313,7 +334,7 @@ final class MultiblockConstructionDriver {
     }
 
     private static Attempt attempt(World source, GtMultiblockEntry entry, MultiblockStructureParameters parameters,
-        GtMultiblockAccess.Resolved access, boolean survival) {
+        GtMultiblockAccess.Resolved access, boolean survival, boolean fillCandidates) {
         WorldMutationJournal journal = new WorldMutationJournal(MAX_BLOCK_WRITES);
         MultiblockPreviewWorld world = new MultiblockPreviewWorld(source, journal, MAX_TILE_ENTITIES);
         String path = survival ? "survival" : "construct";
@@ -324,6 +345,7 @@ final class MultiblockConstructionDriver {
         try {
             controller = placeController(world, entry, access);
             ItemStack trigger = applyParameters(access, parameters);
+            if (survival) applyProtocolDefaults(access, entry, trigger);
             previewHook(access, controller, trigger, true);
             if (survival) {
                 iterations = runSurvival(access, controller, trigger, world, journal);
@@ -333,7 +355,9 @@ final class MultiblockConstructionDriver {
                 runConstruct(access, controller, trigger);
                 afterConstruct = world.placedBlocks()
                     .size();
-                filled = fillRequiredCandidates(access, entry, controller, trigger, world, journal);
+                if (fillCandidates) {
+                    filled = fillRequiredCandidates(access, entry, controller, trigger, world, journal);
+                }
             }
             previewHook(access, controller, trigger, false);
             return new Attempt(world, path, iterations, filled, afterConstruct, controller, null);
@@ -356,6 +380,35 @@ final class MultiblockConstructionDriver {
                 path,
                 String.valueOf(failure.toString()));
             return new Attempt(null, path, iterations, filled, afterConstruct, controller, failure);
+        }
+    }
+
+    private static boolean usesNeiSurvivalProtocol(GtMultiblockAccess.Resolved access, GtMultiblockEntry entry) {
+        Object prototype = entry.prototype(access);
+        return prototype != null && access.isSurvivalConstructable(prototype) && access.hasNeiCreativeItemSource();
+    }
+
+    /** Applies the hidden defaults GTGuiMultiblockHandler writes before exposing the trigger to the machine. */
+    private static void applyProtocolDefaults(GtMultiblockAccess.Resolved access, GtMultiblockEntry entry,
+        ItemStack trigger) {
+        if (!usesNeiSurvivalProtocol(access, entry)) return;
+        try {
+            access.applyNeiPreviewDefaults(trigger);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            throw new StageFailure(
+                STAGE_APPLY_PARAMETERS,
+                "Could not apply NEI's default structure channels",
+                GtMultiblockAccess.unwrap(failure));
+        }
+    }
+
+    /** Runs the same single construction protocol used for the final preview, for parameter and feature probes. */
+    private static void runPreferredProtocol(GtMultiblockAccess.Resolved access, GtMultiblockEntry entry,
+        Object controller, ItemStack trigger, MultiblockPreviewWorld world, WorldMutationJournal journal) {
+        if (usesNeiSurvivalProtocol(access, entry)) {
+            runSurvival(access, controller, trigger, world, journal);
+        } else {
+            runConstruct(access, controller, trigger);
         }
     }
 
@@ -393,9 +446,16 @@ final class MultiblockConstructionDriver {
         if (!access.isSurvivalConstructable(controller) || world.previewActor() == null) return 0;
         int before = world.placedBlocks()
             .size();
+        java.util.Set<BlockPosition> positionsBefore = new java.util.HashSet<>(
+            world.placedBlocks()
+                .keySet());
+        StructureBuildDiagnostics diagnostics = world.previewActor()
+            .diagnostics();
+        diagnostics.reset();
         Object environment;
         try {
-            environment = access.createSurvivalEnvironment(access.createCreativeItemSource(), world.previewActor());
+            environment = access
+                .createSurvivalEnvironment(access.createCreativeItemSource(diagnostics), world.previewActor());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             WikiShot.LOG.info(
                 "Structure candidate fill skipped, no survival environment: module={}, subject={}, stage={}, "
@@ -427,6 +487,24 @@ final class MultiblockConstructionDriver {
                 Integer.valueOf(iterations),
                 String.valueOf(GtMultiblockAccess.unwrap(failure)));
         }
+        // The walker stops the whole traversal on REJECT, so a fill pass that settles early may have been cut
+        // off rather than finished. Whatever the build tried to say about that is reported here, next to the
+        // count, because the count alone cannot tell the two apart.
+        if (!diagnostics.isEmpty()) {
+            WikiShot.LOG.info(
+                "Structure build diagnostics: module={}, subject={}, stage={}, {}",
+                GtMultiblockModule.ID,
+                entry.subjectId,
+                STAGE_FILL_CANDIDATES,
+                diagnostics.summary());
+        }
+        // Which blocks the fill pass actually added, as distinct block names. A survival walk places what the
+        // structure definition declares, and a definition can declare cells that the real machine only ever has
+        // in a particular runtime state -- a tank the player fills by pressing a button, for example. Those
+        // belong in a running-state option, not in the default picture, and naming them here is how they are
+        // found rather than noticed later in an exported image.
+        logAddedBlocks(entry, world, positionsBefore);
+        logSceneInventory(entry, world);
         int filled = world.placedBlocks()
             .size() - before;
         if (filled > 0) {
@@ -440,6 +518,69 @@ final class MultiblockConstructionDriver {
                 Integer.valueOf(iterations));
         }
         return filled;
+    }
+
+    /** The distinct blocks a fill pass introduced, with a count each, or nothing when it introduced none. */
+    private static void logAddedBlocks(GtMultiblockEntry entry, MultiblockPreviewWorld world,
+        java.util.Set<BlockPosition> positionsBefore) {
+        try {
+            java.util.Map<String, Integer> added = new java.util.TreeMap<>();
+            for (java.util.Map.Entry<BlockPosition, Block> placed : world.placedBlocks()
+                .entrySet()) {
+                if (positionsBefore.contains(placed.getKey())) continue;
+                String name = blockName(placed.getValue());
+                added.merge(name, Integer.valueOf(1), (first, second) -> Integer.valueOf(first + second));
+            }
+            if (added.isEmpty()) return;
+            WikiShot.LOG.info(
+                "Structure candidate fill added: module={}, subject={}, stage={}, blocks={}",
+                GtMultiblockModule.ID,
+                entry.subjectId,
+                STAGE_FILL_CANDIDATES,
+                added);
+        } catch (RuntimeException | LinkageError unloggable) {
+            // A diagnostic must never be the reason a structure fails to build.
+        }
+    }
+
+    /**
+     * Every distinct block in the finished scene, with a count.
+     *
+     * <p>
+     * This is the one line that says what the picture actually contains, in the same vocabulary as the machine a
+     * player can walk up to. A structure definition may declare cells the real machine only has in a particular
+     * runtime state, and an element whose block has no placeable item form may be missing from the picture
+     * although the real machine has it. Neither shows up in a block count or a bounding box; both show up here.
+     * </p>
+     */
+    private static void logSceneInventory(GtMultiblockEntry entry, MultiblockPreviewWorld world) {
+        try {
+            java.util.Map<String, Integer> inventory = new java.util.TreeMap<>();
+            for (Block block : world.placedBlocks()
+                .values()) {
+                inventory
+                    .merge(blockName(block), Integer.valueOf(1), (first, second) -> Integer.valueOf(first + second));
+            }
+            if (inventory.isEmpty()) return;
+            WikiShot.LOG.info(
+                "Structure scene inventory: module={}, subject={}, distinctBlocks={}, blocks={}",
+                GtMultiblockModule.ID,
+                entry.subjectId,
+                Integer.valueOf(inventory.size()),
+                inventory);
+        } catch (RuntimeException | LinkageError unloggable) {
+            // A diagnostic must never be the reason a structure fails to build.
+        }
+    }
+
+    private static String blockName(Block block) {
+        if (block == null) return "<null>";
+        try {
+            return String.valueOf(Block.blockRegistry.getNameForObject(block));
+        } catch (RuntimeException | LinkageError unnamed) {
+            return block.getClass()
+                .getName();
+        }
     }
 
     private static String describe(Throwable failure) {
@@ -659,9 +800,13 @@ final class MultiblockConstructionDriver {
         if (world.previewActor() == null) {
             throw new StageFailure(STAGE_CONSTRUCT, "No build actor is available for a survival build", null);
         }
+        StructureBuildDiagnostics diagnostics = world.previewActor()
+            .diagnostics();
+        diagnostics.reset();
         Object environment;
         try {
-            environment = access.createSurvivalEnvironment(access.createCreativeItemSource(), world.previewActor());
+            environment = access
+                .createSurvivalEnvironment(access.createCreativeItemSource(diagnostics), world.previewActor());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             throw new StageFailure(
                 STAGE_CONSTRUCT,
@@ -678,7 +823,16 @@ final class MultiblockConstructionDriver {
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 throw new StageFailure(STAGE_CONSTRUCT, "survivalConstruct failed", GtMultiblockAccess.unwrap(failure));
             }
-            if (!journal.consumeChanged()) return iterations;
+            if (!journal.consumeChanged()) {
+                if (!diagnostics.isEmpty()) {
+                    WikiShot.LOG.info(
+                        "Structure build diagnostics: module={}, subject=<survival>, stage={}, {}",
+                        GtMultiblockModule.ID,
+                        STAGE_CONSTRUCT,
+                        diagnostics.summary());
+                }
+                return iterations;
+            }
             if (System.nanoTime() > deadline) {
                 throw new StageFailure(
                     STAGE_CONSTRUCT,
@@ -892,8 +1046,15 @@ final class MultiblockConstructionDriver {
 
         Bounds3d bounds = bounds(entry, world, minimum, maximum, installation);
         List<String> debugLines = new ArrayList<>();
+        // constructPlaced is reported next to blocks on purpose, and the two are not the same number. It is what
+        // the machine's own construct placed, before the candidate fill pass ran; blocks is the finished picture.
+        // The fill pass calls survivalConstruct, and some machines use that to build pieces construct never
+        // touches, so the gap is the part of the picture construct did not produce. Printed on the construct path
+        // only: a survival attempt measures the same number twice, where the path itself already says so.
+        String constructPlaced = "construct".equals(path) ? ", constructPlaced=" + attempt.constructPlacedBlocks : "";
         debugLines.add(
             "Structure: blocks=" + blocks.size()
+                + constructPlaced
                 + ", tileNBT="
                 + frozen.size()
                 + (failures > 0 ? " (+" + failures + " dropped)" : "")
@@ -906,6 +1067,9 @@ final class MultiblockConstructionDriver {
                 + ", ignoredUpdates="
                 + world.journal()
                     .ignoredWorldUpdates());
+        // The variant and channel tiers are what the structure was actually asked for, and until now the drawer
+        // never named them. It is the same identity string the cache key and every export name are built from.
+        debugLines.add("Parameters: " + (parameters == null ? "defaults" : parameters.cacheKey()));
         debugLines.add("Controller: " + entry.implementationClass + " @meta " + entry.registryIndex);
         String customModels = describeCustomModels(blocks, metadata);
         if (!customModels.isEmpty()) debugLines.add("Custom models: " + customModels);
@@ -972,6 +1136,12 @@ final class MultiblockConstructionDriver {
         if (beaconPlan.supported() && parameters != null && parameters.beaconBeam == BeaconBeamState.ON) {
             renderedScene = new BeaconBeamScene(scene, beaconPlan, parameters.beaconBeam);
         }
+        // The rotor layer is deliberately not added here, although the beam layer is. This result is cached and
+        // shared between sessions, and the rotor layer carries session-scoped state — the world whose overlay table
+        // it registered into — because that table is global and keyed by world instance. A cached wrapper would let
+        // a second session mistake the first session's registration for its own and then unregister the first
+        // session's world. It is put on per session instead, in GtMultiblockModule.openSession, so what is returned
+        // and cached here stays safe to share.
         long buildMillis = (System.nanoTime() - started) / 1_000_000L;
         WikiShot.LOG.info(
             "GT multiblock built: module={}, subject={}, stage={}, path={}, authoritative={}, fallbackReason={}, "
@@ -1189,14 +1359,12 @@ final class MultiblockConstructionDriver {
     }
 
     /**
-     * Builds the subject through the authoritative construct path and fingerprints the resulting blocks.
+     * Builds the subject through the preferred preview protocol and fingerprints the resulting blocks.
      *
      * <p>
      * This is how the module learns which values of the structure-variant parameter actually produce different
-     * structures instead of guessing a range. It deliberately uses {@code construct} only, never the survival
-     * fallback: comparing two possibly-incomplete builds would compare the gaps rather than the structures. It is
-     * otherwise the same protocol as a real build minus its one expensive part, since the TileEntity budget here
-     * covers the controller and nothing else.
+     * structures instead of guessing a range. With BlockRenderer6343 present, survival-constructable machines use
+     * the same NEI-compatible path here and in the final scene; otherwise the probe retains the construct path.
      * </p>
      *
      * @return the fingerprint, or {@code 0} when the build failed at any stage
@@ -1209,8 +1377,9 @@ final class MultiblockConstructionDriver {
         try {
             Object controller = placeController(world, entry, access);
             ItemStack trigger = applyParameters(access, parameters);
+            applyProtocolDefaults(access, entry, trigger);
             previewHook(access, controller, trigger, true);
-            runConstruct(access, controller, trigger);
+            runPreferredProtocol(access, entry, controller, trigger, world, journal);
             previewHook(access, controller, trigger, false);
             return world.contentFingerprint();
         } catch (RuntimeException | LinkageError failure) {
@@ -1228,7 +1397,7 @@ final class MultiblockConstructionDriver {
      *
      * <p>
      * This is the only place the running-state parameter is decided, and it decides it from the blocks themselves:
-     * one ordinary {@code construct} is run, the result is scanned for blocks the machine's own structure check
+     * one ordinary preview build is run, the result is scanned for blocks the machine's own structure check
      * would accept as a coil ({@code IHeatingCoil}), and the positions found are the answer. No controller class,
      * machine id or coordinate list takes part, which is what makes the feature general rather than a table of
      * machines somebody has to keep up to date — and what keeps it honest for a machine nobody has looked at.
@@ -1247,8 +1416,9 @@ final class MultiblockConstructionDriver {
         try {
             Object controller = placeController(world, entry, access);
             ItemStack trigger = applyParameters(access, parameters);
+            applyProtocolDefaults(access, entry, trigger);
             previewHook(access, controller, trigger, true);
-            runConstruct(access, controller, trigger);
+            runPreferredProtocol(access, entry, controller, trigger, world, journal);
             previewHook(access, controller, trigger, false);
             Map<BlockPosition, Block> blocks = world.placedBlocks();
             if (blocks.isEmpty()) return null;
@@ -1272,7 +1442,7 @@ final class MultiblockConstructionDriver {
      *
      * <p>
      * Same shape as {@link #probeCoils} and for the same reason: the answer comes from the blocks a real
-     * {@code construct} produced, not from a list of machines. Beacons are recognised by the block itself, which
+     * preview protocol produced, not from a list of machines. Beacons are recognised by the block itself, which
      * is the same test the game uses to give the position a beacon TileEntity at all, so a machine added to the
      * pack next week is handled without anybody editing anything.
      * </p>
@@ -1289,8 +1459,9 @@ final class MultiblockConstructionDriver {
         try {
             Object controller = placeController(world, entry, access);
             ItemStack trigger = applyParameters(access, parameters);
+            applyProtocolDefaults(access, entry, trigger);
             previewHook(access, controller, trigger, true);
-            runConstruct(access, controller, trigger);
+            runPreferredProtocol(access, entry, controller, trigger, world, journal);
             previewHook(access, controller, trigger, false);
             Map<BlockPosition, Block> blocks = world.placedBlocks();
             if (blocks.isEmpty()) return null;
@@ -1309,10 +1480,10 @@ final class MultiblockConstructionDriver {
      * Discovers which StructureLib channels a machine actually reads, by letting it ask.
      *
      * <p>
-     * One ordinary construct is run with an instrumented trigger whose {@code channels} compound records every
-     * name {@code ChannelDataAccessor} looks up. The compound stays empty, so every lookup misses and the machine
-     * falls through to the stack size exactly as it would with a plain trigger: the structure produced is
-     * identical, only now it has told us its channel names. That is the whole discovery mechanism — no
+     * One ordinary preview build is run with an instrumented trigger whose {@code channels} compound records every
+     * name {@code ChannelDataAccessor} looks up. Apart from NEI's hidden {@code gt_hatch=1} default, lookups miss
+     * and the machine falls through to the stack size exactly as it would with a plain trigger: the structure
+     * produced is identical, only now it has told us its channel names. That is the whole discovery mechanism — no
      * per-channel probing to find out <em>whether</em> a channel matters, and no reflection into StructureLib's
      * structure elements.
      * </p>
@@ -1327,8 +1498,9 @@ final class MultiblockConstructionDriver {
         try {
             Object controller = placeController(world, entry, access);
             StructureTrigger.Observed observed = StructureTrigger.observing(access.hologramItem(), triggerStackSize);
+            applyProtocolDefaults(access, entry, observed.trigger);
             previewHook(access, controller, observed.trigger, true);
-            runConstruct(access, controller, observed.trigger);
+            runPreferredProtocol(access, entry, controller, observed.trigger, world, journal);
             previewHook(access, controller, observed.trigger, false);
             return observed.observedChannels();
         } catch (RuntimeException | LinkageError failure) {
