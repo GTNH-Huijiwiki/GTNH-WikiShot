@@ -36,9 +36,10 @@ import dev.wikishot.client.gui.contract.SubjectParameters;
  * </p>
  *
  * <p>
- * This is the formal module. The experimental {@code gregtech_multiblock_effect_lab} stays separate and untouched:
- * it exists to prove that a machine's <em>running effect</em> can reach the offscreen framebuffer, which is a
- * different problem with different risks. They share the scene and renderer layers and nothing else.
+ * A machine's <em>running effect</em> is part of this module rather than a separate one: a stopped structure and a
+ * running one are the same preview, and the effects live behind {@link MultiblockRunningEffect} where each one
+ * applies only the difference. What used to be a second, experimental module for asking "show me this machine's
+ * effect and nothing else" answered a question nobody was asking, and is gone.
  * </p>
  */
 public final class GtMultiblockModule implements RenderModule {

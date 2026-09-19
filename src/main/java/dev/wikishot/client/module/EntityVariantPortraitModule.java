@@ -59,6 +59,22 @@ public final class EntityVariantPortraitModule implements RenderModule {
     }
 
     /**
+     * The declared providers plus the ones that have to be read from a registry.
+     *
+     * <p>
+     * Resolved on every use rather than in the constructor, for the same reason the villager professions are:
+     * {@code EntityList} is still being filled while mods initialise, so binding these at construction time would
+     * make the catalog depend on whenever this class first happened to be loaded. They are appended, which keeps
+     * the order of the declared providers unchanged.
+     * </p>
+     */
+    private List<EntityVariantProvider> activeProviders() {
+        List<EntityVariantProvider> active = new ArrayList<>(providers);
+        active.addAll(VanillaSkeletonVariantProvider.skeletonSubclassProviders());
+        return active;
+    }
+
+    /**
      * Rebuilds the subject index from a live {@code variants()} call.
      *
      * <p>
@@ -75,7 +91,7 @@ public final class EntityVariantPortraitModule implements RenderModule {
      */
     private Map<String, VariantBinding> refreshBindings() {
         Map<String, VariantBinding> bindings = new LinkedHashMap<>();
-        for (EntityVariantProvider provider : providers) {
+        for (EntityVariantProvider provider : activeProviders()) {
             List<EntityVariantDescriptor> variants;
             try {
                 variants = provider.variants();
@@ -133,7 +149,7 @@ public final class EntityVariantPortraitModule implements RenderModule {
     @Override
     public SubjectCatalog snapshotSubjects() {
         refreshBindings();
-        return EntityVariantSubjectCatalog.capture(CATALOG_REVISION.incrementAndGet(), providers);
+        return EntityVariantSubjectCatalog.capture(CATALOG_REVISION.incrementAndGet(), activeProviders());
     }
 
     @Override

@@ -3,6 +3,7 @@ package dev.wikishot.client.module;
 import java.util.Map;
 
 import net.minecraft.block.Block;
+import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 
 import dev.wikishot.selection.BlockPosition;
@@ -45,6 +46,9 @@ final class SpaceElevatorRunningEffect implements MultiblockRunningEffect {
     /** Horizontal room for the climber model, which is wider than the cable it rides on. */
     private static final double FRAME_HALF_WIDTH = 6.0D;
     private static final double FRAME_HEADROOM = 10.0D;
+    /** The climber is parked at the bottom of its travel; the pose is what the state is for, not the progress. */
+    private static final float FROZEN_CLIMBER_HEIGHT = 0.0F;
+    private static final float FROZEN_CLIMBER_ROTATION = 45.0F;
 
     @Override
     public String id() {
@@ -113,7 +117,7 @@ final class SpaceElevatorRunningEffect implements MultiblockRunningEffect {
         for (Map.Entry<BlockPosition, TileEntity> cable : cables.entrySet()) {
             // The cable's own state is fully static once both movement flags are false, so nothing here advances
             // itself while being drawn and nothing needs restoring between frames.
-            installation.applyState(cable.getValue(), SpaceElevatorEffectProvider.runningState(), false);
+            installation.applyState(cable.getValue(), runningState(), false);
             if (cable.getKey().y > highestY) {
                 highestY = cable.getKey().y;
                 top = cable.getKey();
@@ -128,6 +132,29 @@ final class SpaceElevatorRunningEffect implements MultiblockRunningEffect {
             top.x + FRAME_HALF_WIDTH + 1.0D,
             top.y + CLIMBER_OFFSET + FRAME_HEADROOM,
             top.z + FRAME_HALF_WIDTH + 1.0D);
+    }
+
+    /**
+     * The cable's own NBT contract, verified against {@code TileEntitySpaceElevatorCable.readFromNBT}.
+     *
+     * <p>
+     * Both movement flags are false, which is what freezes the frame: the climber's pose is fully described by
+     * {@code SE:height} and {@code SE:rotation}, and the animation enum the TileEntity also holds only matters
+     * while it ticks — and nothing here ever ticks. Every cable in the structure gets this same compound, so the
+     * column cannot show one climber moving and another standing still.
+     * </p>
+     */
+    static NBTTagCompound runningState() {
+        NBTTagCompound nbt = new NBTTagCompound();
+        nbt.setBoolean("SE:shouldRender", true);
+        nbt.setFloat("SE:height", FROZEN_CLIMBER_HEIGHT);
+        nbt.setFloat("SE:rotation", FROZEN_CLIMBER_ROTATION);
+        nbt.setBoolean("SE:verticalMovement", false);
+        nbt.setBoolean("SE:rotationMovement", false);
+        nbt.setBoolean("SE:verticalDirection", true);
+        nbt.setBoolean("SE:rotationDirection", true);
+        nbt.setInteger("SE:waitTime", 0);
+        return nbt;
     }
 
     private static Block cableBlock() {

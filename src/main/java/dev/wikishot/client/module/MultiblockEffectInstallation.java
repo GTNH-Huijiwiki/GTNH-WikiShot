@@ -21,9 +21,9 @@ import dev.wikishot.selection.BlockPosition;
  *
  * <p>
  * The structure is already standing in the isolated world when an effect receives one of these. That is the whole
- * difference from {@link PreviewActivationHarness}, which starts from an empty world: an installation is a
- * <em>mutation</em> of an existing build, applied once, before the single freeze that follows. There is no second
- * world, no second construct and no second scene, so the structure and its effect cannot disagree.
+ * point of the type: an installation is a <em>mutation</em> of an existing build, applied once, before the single
+ * freeze that follows. There is no second world, no second construct and no second scene, so the structure and its
+ * effect cannot disagree.
  * </p>
  *
  * <p>
@@ -221,10 +221,9 @@ final class MultiblockEffectInstallation {
      * Applies a running state to a native TileEntity through the TileEntity's own NBT contract.
      *
      * <p>
-     * The round trip is the point, and it is the same one {@link PreviewActivationHarness#freeze} performs: the
-     * overrides are merged into the NBT the TileEntity just wrote for itself, handed back to its own
-     * {@code readFromNBT}, and read out again. A field the TileEntity ignores, clamps or derives therefore shows
-     * up here rather than at draw time, and no private field is ever written.
+     * The round trip is the point: the overrides are merged into the NBT the TileEntity just wrote for itself,
+     * handed back to its own {@code readFromNBT}, and read out again. A field the TileEntity ignores, clamps or
+     * derives therefore shows up here rather than at draw time, and no private field is ever written.
      * </p>
      *
      * @param refreezeEachFrame whether this carrier advances its own animation while being drawn, and so has to

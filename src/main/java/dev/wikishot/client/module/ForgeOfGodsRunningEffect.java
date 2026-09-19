@@ -139,6 +139,27 @@ final class ForgeOfGodsRunningEffect implements MultiblockRunningEffect {
         { "STRUCTURE_PIECE_SECOND_RING_AIR", PIECE_SECOND_RING_AIR },
         { "STRUCTURE_PIECE_THIRD_RING_AIR", PIECE_THIRD_RING_AIR } };
 
+    /** Base structure only: {@code first_ring} built, no upgrade owned. */
+    static final int RING_COUNT_BASE = 1;
+    /** {@code second_ring} built; requires the {@code CD} upgrade. */
+    static final int RING_COUNT_SECOND = 2;
+    /** {@code third_ring} built; requires the {@code END} upgrade. This is the maximum. */
+    static final int RING_COUNT_THIRD = 3;
+
+    static final int MIN_RING_COUNT = RING_COUNT_BASE;
+    static final int MAX_RING_COUNT = RING_COUNT_THIRD;
+
+    /**
+     * The TileEntity defaults to radius 32, which is the in-game star size at full upgrade. Twelve is a
+     * deliberate display choice: it keeps the star, its first ring and the beam inside one frame at a size where
+     * the surface detail is still visible. It is independent of ring count — {@code ForgeOfGodsData.starSize} is
+     * its own value ({@code DEFAULT_STAR_SIZE} 20) and is not derived from the structure.
+     */
+    static final float FROZEN_STAR_RADIUS = 12.0F;
+    /** The TileEntity's own default; rotation speed only scales a phase this module does not advance. */
+    private static final float FROZEN_ROTATION_SPEED = 10.0F;
+    static final double FRAME_RADIUS = 26.0D;
+
     @Override
     public String id() {
         return "forge_of_gods";
@@ -180,15 +201,14 @@ final class ForgeOfGodsRunningEffect implements MultiblockRunningEffect {
         if (unavailable != null) throw new IllegalStateException(unavailable);
         Block renderBlock = renderBlock();
         int ringCount = installation.parameters().triggerStackSize;
-        if (ringCount < ForgeOfGodsEffectProvider.MIN_RING_COUNT
-            || ringCount > ForgeOfGodsEffectProvider.MAX_RING_COUNT) {
+        if (ringCount < MIN_RING_COUNT || ringCount > MAX_RING_COUNT) {
             throw new IllegalStateException(
                 "Structure variant " + ringCount
                     + " is not a legal Forge of Gods ring count; TileEntityForgeOfGods.getLensDistance only "
                     + "accepts ring counts "
-                    + ForgeOfGodsEffectProvider.MIN_RING_COUNT
+                    + MIN_RING_COUNT
                     + ".."
-                    + ForgeOfGodsEffectProvider.MAX_RING_COUNT);
+                    + MAX_RING_COUNT);
         }
         installation.noteCompatibilityAdapter(
             "MTEForgeOfGods.createRenderer() is private and its ring branch reads an upgrade-driven ring amount; "
@@ -220,27 +240,28 @@ final class ForgeOfGodsRunningEffect implements MultiblockRunningEffect {
         // The ring removal, in createRenderer()'s own order and with its own switch on the ring count.
         installation.stage(MultiblockEffectInstallation.STAGE_HIDE_STRUCTURE);
         int hidden = installation.buildPiece(PIECE_FIRST_RING_AIR, FIRST_RING_A, FIRST_RING_B, FIRST_RING_C);
-        if (ringCount >= ForgeOfGodsEffectProvider.RING_COUNT_SECOND) {
+        if (ringCount >= RING_COUNT_SECOND) {
             hidden += installation.buildPiece(PIECE_SECOND_RING_AIR, SECOND_RING_A, SECOND_RING_B, SECOND_RING_C);
         }
-        if (ringCount >= ForgeOfGodsEffectProvider.RING_COUNT_THIRD) {
+        if (ringCount >= RING_COUNT_THIRD) {
             hidden += installation.buildPiece(PIECE_THIRD_RING_AIR, THIRD_RING_A, THIRD_RING_B, THIRD_RING_C);
         }
         installation.note("static ring casings removed: " + hidden + " block(s) for " + ringCount + " ring(s)");
 
         installation.stage(MultiblockEffectInstallation.STAGE_APPLY_EFFECT_STATE);
         // The native call first, then its own answer read back off the TileEntity and written into the frozen
-        // state. Order matters: applyState merges these keys over whatever writeToNBT produced, so leaving the
-        // lab's fixed identity rotation in place here is precisely what used to discard setRenderRotation and
-        // leave the star drawn in the zero-angle (WEST) frame while the structure stood in the SOUTH one.
+        // state. Order matters: applyState merges these keys over whatever writeToNBT produced, so applying a
+        // fixed identity rotation here instead of the machine's own answer is precisely what would discard
+        // setRenderRotation and leave the star drawn in the zero-angle (WEST) frame while the structure stood in
+        // the SOUTH one.
         float[] renderRotation = applyRenderRotation(installation, carrier, facing);
-        NBTTagCompound state = ForgeOfGodsEffectProvider.runningState(ringCount);
+        NBTTagCompound state = runningState(ringCount);
         writeRenderRotation(state, renderRotation);
         // RenderForgeOfGods advances the star's own rotation while drawing it, so the carrier is restored before
         // every frame; the structure around it is not.
         installation.applyState(carrier, state, true);
 
-        double radius = ForgeOfGodsEffectProvider.FRAME_RADIUS;
+        double radius = FRAME_RADIUS;
         installation.declareRenderBounds(
             renderPos.x - radius,
             renderPos.y - radius,
@@ -248,6 +269,45 @@ final class ForgeOfGodsRunningEffect implements MultiblockRunningEffect {
             renderPos.x + radius + 1.0D,
             renderPos.y + radius + 1.0D,
             renderPos.z + radius + 1.0D);
+    }
+
+    /**
+     * The star's frozen state, verified against {@code TileEntityForgeOfGods.readFromNBT}.
+     *
+     * <p>
+     * Every float key is written, including the rotation axis, because {@code readFromNBT} reads them
+     * unconditionally: a missing key would be read as zero and leave the star with a degenerate rotation axis
+     * rather than with the TileEntity's own default of {@code (1, 0, 0)}. The star colour key is deliberately
+     * omitted — {@code readFromNBT} only overrides the colour when the key is present, so leaving it out keeps
+     * the machine's own default palette. The rotation keys are then overwritten by
+     * {@link #writeRenderRotation(NBTTagCompound, float[])} with whatever the machine itself answered.
+     * </p>
+     *
+     * <p>
+     * {@code FOG:RINGS} is the key that carries the ring count. It is written as-is and trusted:
+     * {@code readFromNBT} clamps it up to 1 but not down from above, so an out-of-range value here would only
+     * surface later as the {@code IllegalStateException} {@code getLensDistance} throws, several frames away from
+     * where the four came from. The range check is repeated here rather than trusted for exactly that reason.
+     * </p>
+     */
+    static NBTTagCompound runningState(int ringCount) {
+        if (ringCount < MIN_RING_COUNT || ringCount > MAX_RING_COUNT) {
+            throw new IllegalArgumentException(
+                "Forge of Gods ring count must be within [" + MIN_RING_COUNT
+                    + ", "
+                    + MAX_RING_COUNT
+                    + "]: "
+                    + ringCount);
+        }
+        NBTTagCompound nbt = new NBTTagCompound();
+        nbt.setFloat("FOG:RADIUS", FROZEN_STAR_RADIUS);
+        nbt.setInteger("FOG:RINGS", ringCount);
+        nbt.setFloat("FOG:ROTATION", FROZEN_ROTATION_SPEED);
+        nbt.setFloat("FOG:ROT_ANGLE", 0.0F);
+        nbt.setFloat("FOG:ROT_AXIS_X", 1.0F);
+        nbt.setFloat("FOG:ROT_AXIS_Y", 0.0F);
+        nbt.setFloat("FOG:ROT_AXIS_Z", 0.0F);
+        return nbt;
     }
 
     /**

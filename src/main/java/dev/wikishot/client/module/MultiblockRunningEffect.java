@@ -4,10 +4,10 @@ package dev.wikishot.client.module;
  * Turns one already-built multiblock structure into its running state.
  *
  * <p>
- * This is the formal counterpart of {@link MultiblockEffectProvider}. The lab provider answers "show me this
- * machine's effect and nothing else", which was the right question while the only thing in doubt was whether a
- * native {@code TileEntitySpecialRenderer} could reach the offscreen framebuffer at all. It is the wrong question
- * for a user who picked a machine: they want the machine, running.
+ * An effect never builds a scene: it is the difference between a stopped machine and a running one. The question
+ * "show me this machine's effect and nothing else" was the right one while the only thing in doubt was whether a
+ * native {@code TileEntitySpecialRenderer} could reach the offscreen framebuffer at all; it is the wrong question
+ * for a user who picked a machine, because they want the machine, running.
  * </p>
  *
  * <p>
@@ -39,9 +39,8 @@ interface MultiblockRunningEffect {
      * The controller class this effect belongs to.
      *
      * <p>
-     * Matching is by implementation class rather than by machine id, localized name or the experimental module's
-     * subject ids: the class is the one identity that is stable across pack languages, registry renumbering and
-     * any future rename of a lab subject.
+     * Matching is by implementation class rather than by machine id or localized name: the class is the one
+     * identity that is stable across pack languages and registry renumbering.
      * </p>
      */
     String controllerClassName();
