@@ -272,6 +272,7 @@ final class RegionRenderSession implements RenderSubjectSession {
     public void render() {
         ensureOpen();
         int previousRenderPass = MinecraftForgeClient.getRenderPass();
+        int previousWorldRenderPass = ForgeHooksClient.getWorldRenderPass();
         int previousAmbientOcclusion = minecraft.gameSettings.ambientOcclusion;
         boolean lightmapEnabled = false;
         RenderBlocks renderer = new RegionRenderBlocks(blockAccess);
@@ -373,7 +374,7 @@ final class RegionRenderSession implements RenderSubjectSession {
             minecraft.gameSettings.ambientOcclusion = previousAmbientOcclusion;
             renderer.renderAllFaces = false;
             ForgeHooksClient.setWorldRendererRB(null);
-            ForgeHooksClient.setRenderPass(previousRenderPass);
+            RegionForgeRenderPass.restore(previousRenderPass, previousWorldRenderPass);
             if (lightmapEnabled) minecraft.entityRenderer.disableLightmap(0.0D);
         }
     }
@@ -418,7 +419,7 @@ final class RegionRenderSession implements RenderSubjectSession {
         Throwable renderFailure = null;
         int rendered = 0;
         try {
-            ForgeHooksClient.setRenderPass(pass);
+            RegionForgeRenderPass.set(pass);
             tessellator.startDrawingQuads();
             drawing = true;
             tessellator.setTranslation(-scene.contentMinimumX(), -scene.contentMinimumY(), -scene.contentMinimumZ());
@@ -541,7 +542,7 @@ final class RegionRenderSession implements RenderSubjectSession {
     private List<TranslucentBlock> collectTranslucentBlocks(FloatBuffer modelView) {
         List<TranslucentBlock> blocks = new ArrayList<>();
         int culledInteriorFaces = 0;
-        ForgeHooksClient.setRenderPass(1);
+        RegionForgeRenderPass.set(1);
         for (int y = scene.contentMinimumY(); y <= scene.contentMaximumY(); y++) {
             for (int z = scene.contentMinimumZ(); z <= scene.contentMaximumZ(); z++) {
                 for (int x = scene.contentMinimumX(); x <= scene.contentMaximumX(); x++) {
@@ -596,7 +597,7 @@ final class RegionRenderSession implements RenderSubjectSession {
     }
 
     private int renderTranslucentPass(RenderBlocks renderer, List<TranslucentBlock> blocks) {
-        ForgeHooksClient.setRenderPass(1);
+        RegionForgeRenderPass.set(1);
         GL11.glEnable(GL11.GL_BLEND);
         OpenGlHelper
             .glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -676,7 +677,7 @@ final class RegionRenderSession implements RenderSubjectSession {
 
     private void renderTranslucentDepthMask(RenderBlocks renderer, List<TranslucentBlock> blocks) {
         if (lighting.fillLight <= 0.0F || blocks.isEmpty()) return;
-        ForgeHooksClient.setRenderPass(1);
+        RegionForgeRenderPass.set(1);
         GL11.glColorMask(false, false, false, false);
         GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDepthFunc(GL11.GL_LEQUAL);
@@ -714,7 +715,7 @@ final class RegionRenderSession implements RenderSubjectSession {
 
     private int renderTileEntities(List<TileEntityDepth> sorted, int pass) {
         if (sorted.isEmpty()) return 0;
-        ForgeHooksClient.setRenderPass(pass);
+        RegionForgeRenderPass.set(pass);
         TileEntityRendererDispatcher dispatcher = TileEntityRendererDispatcher.instance;
         World liveWorld = minecraft.theWorld;
         EntityLivingBase viewEntity = minecraft.renderViewEntity;
