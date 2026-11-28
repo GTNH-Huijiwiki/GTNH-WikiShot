@@ -4,6 +4,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -143,16 +144,24 @@ final class ConstructableDataAccess {
             }
             Map<?, ?> tiers = (Map<?, ?>) tierObject;
             Map<?, ?> channels = (Map<?, ?>) channelObject;
-            Map<Long, ChannelTier> wanted = new HashMap<>();
+            Map<Long, List<ChannelTier>> wanted = new HashMap<>();
             for (Map.Entry<?, ?> entry : tiers.entrySet()) {
                 if (!(entry.getKey() instanceof Number) || !(entry.getValue() instanceof Number)) continue;
-                Object channelValue = channels.get(entry.getKey());
-                if (!(channelValue instanceof String) || !acceptedChannels.contains(channelValue)) continue;
                 int tier = ((Number) entry.getValue()).intValue();
                 if (tier <= 0) continue;
-                wanted.put(
-                    Long.valueOf(((Number) entry.getKey()).longValue()),
-                    new ChannelTier((String) channelValue, tier));
+                Object channelValue = channels.get(entry.getKey());
+                Long itemHash = Long.valueOf(((Number) entry.getKey()).longValue());
+                if (channelValue instanceof String) {
+                    if (acceptedChannels.contains(channelValue)) {
+                        addWanted(wanted, itemHash, (String) channelValue, tier);
+                    }
+                } else if (channelValue instanceof Collection) {
+                    for (Object element : (Collection<?>) channelValue) {
+                        if (element instanceof String && acceptedChannels.contains(element)) {
+                            addWanted(wanted, itemHash, (String) element, tier);
+                        }
+                    }
+                }
             }
             if (wanted.isEmpty()) return TierLabels.ready(Collections.<String, Map<Integer, String>>emptyMap());
 
@@ -165,15 +174,18 @@ final class ConstructableDataAccess {
                 if (stack.getItem() == null) continue;
                 long hash = (long) stack.getItem()
                     .hashCode() * 31L + (long) stack.getItemDamage() * 31L;
-                ChannelTier channelTier = wanted.get(Long.valueOf(hash));
-                if (channelTier == null) continue;
-                Map<Integer, String> byTier = labels.get(channelTier.channel);
-                if (byTier == null) {
-                    byTier = new TreeMap<>();
-                    labels.put(channelTier.channel, byTier);
+                List<ChannelTier> channelTiers = wanted.get(Long.valueOf(hash));
+                if (channelTiers == null) continue;
+                String displayName = stack.getDisplayName();
+                for (ChannelTier channelTier : channelTiers) {
+                    Map<Integer, String> byTier = labels.get(channelTier.channel);
+                    if (byTier == null) {
+                        byTier = new TreeMap<>();
+                        labels.put(channelTier.channel, byTier);
+                    }
+                    Integer tier = Integer.valueOf(channelTier.tier);
+                    if (!byTier.containsKey(tier)) byTier.put(tier, displayName);
                 }
-                Integer tier = Integer.valueOf(channelTier.tier);
-                if (!byTier.containsKey(tier)) byTier.put(tier, stack.getDisplayName());
             }
             return TierLabels.ready(labels);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -184,6 +196,15 @@ final class ConstructableDataAccess {
                 String.valueOf(GtMultiblockAccess.unwrap(failure)));
             return TierLabels.unavailable();
         }
+    }
+
+    private static void addWanted(Map<Long, List<ChannelTier>> wanted, Long itemHash, String channel, int tier) {
+        List<ChannelTier> list = wanted.get(itemHash);
+        if (list == null) {
+            list = new ArrayList<>(1);
+            wanted.put(itemHash, list);
+        }
+        list.add(new ChannelTier(channel, tier));
     }
 
     private static final class TierLabels {
@@ -280,9 +301,12 @@ final class ConstructableDataAccess {
                 }
                 Method hasData = type.getMethod("hasData");
                 if (hasData.getReturnType() != boolean.class) return unusable("hasData does not return boolean");
-                Method getChannelData = type.getMethod("getChannelData");
+                Method getChannelData = resolveChannelMapGetter(type);
+                if (getChannelData == null) {
+                    return unusable("neither getChannelMaxTierMap nor getChannelData was found");
+                }
                 if (!Map.class.isAssignableFrom(getChannelData.getReturnType())) {
-                    return unusable("getChannelData does not return a Map");
+                    return unusable(getChannelData.getName() + " does not return a Map");
                 }
                 Method getMaxTotalTier = type.getMethod("getMaxTotalTier");
                 if (getMaxTotalTier.getReturnType() != int.class) {
@@ -299,9 +323,10 @@ final class ConstructableDataAccess {
                     neiItemsLoaded = itemList.getField("loadFinished");
                 } catch (ClassNotFoundException | NoSuchFieldException | RuntimeException | LinkageError ignored) {}
                 WikiShot.LOG.info(
-                    "BlockRenderer6343 channel data integration enabled: module={}, class={}",
+                    "BlockRenderer6343 channel data integration enabled: module={}, class={}, getter={}",
                     GtMultiblockModule.ID,
-                    CONSTRUCTABLE_DATA_CLASS);
+                    CONSTRUCTABLE_DATA_CLASS,
+                    getChannelData.getName());
                 return new Resolved(
                     true,
                     getTierData,
@@ -319,6 +344,18 @@ final class ConstructableDataAccess {
                     failure.getClass()
                         .getSimpleName() + ": "
                         + failure.getMessage());
+            }
+        }
+
+        private static Method resolveChannelMapGetter(Class<?> type) {
+            try {
+                return type.getMethod("getChannelMaxTierMap");
+            } catch (NoSuchMethodException ignored) {
+                try {
+                    return type.getMethod("getChannelData");
+                } catch (NoSuchMethodException absent) {
+                    return null;
+                }
             }
         }
 

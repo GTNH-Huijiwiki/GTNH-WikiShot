@@ -1,6 +1,8 @@
 package dev.wikishot.client.render;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -90,28 +92,34 @@ final class AlphaMatteGuard implements AutoCloseable {
 
     static final String GLSM_CONFIG_CLASS = "com.gtnewhorizons.angelica.glsm.hooks.GLSMConfig";
     static final String OVERRIDE_FIELD = "hudCacheOverride";
+    static final String GLSM_BLEND_CLASS = "com.gtnewhorizons.angelica.glsm.GLSMBlend";
+    static final String SET_OVERRIDE_METHOD = "setHudCacheOverride";
 
-    private final Field field;
+    private final Hook resolvedHook;
     private final boolean previous;
     private final boolean installed;
     private boolean closed;
 
     /** Installs the guard for the current offscreen frame. Never throws; an unavailable hook is a no-op. */
     static AlphaMatteGuard install() {
-        return new AlphaMatteGuard(GLSM_CONFIG_CLASS);
+        return new AlphaMatteGuard(GLSM_CONFIG_CLASS, GLSM_BLEND_CLASS);
     }
 
     /** Package-private so a regression can point it at a class name that is deliberately absent. */
     AlphaMatteGuard(String configClassName) {
-        Field resolved = Hook.resolve(configClassName);
+        this(configClassName, null);
+    }
+
+    AlphaMatteGuard(String configClassName, String blendClassName) {
+        Hook resolved = Hook.resolve(configClassName, blendClassName);
         boolean before = false;
         boolean on = false;
         if (resolved != null) {
             try {
-                before = resolved.getBoolean(null);
-                resolved.setBoolean(null, true);
+                before = resolved.get();
+                resolved.set(true);
                 on = true;
-            } catch (RuntimeException | IllegalAccessException | LinkageError failure) {
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 WikiShot.LOG.warn(
                     "Alpha matte guard could not be installed; a beam-style renderer may flatten the frame's "
                         + "transparency: field={}.{}",
@@ -121,7 +129,7 @@ final class AlphaMatteGuard implements AutoCloseable {
                 resolved = null;
             }
         }
-        this.field = resolved;
+        this.resolvedHook = resolved;
         this.previous = before;
         this.installed = on;
     }
@@ -140,37 +148,58 @@ final class AlphaMatteGuard implements AutoCloseable {
     public void close() {
         if (closed) return;
         closed = true;
-        if (!installed || field == null) return;
+        if (!installed || resolvedHook == null) return;
         try {
-            field.setBoolean(null, previous);
-        } catch (RuntimeException | IllegalAccessException | LinkageError failure) {
+            resolvedHook.set(previous);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             WikiShot.LOG.error("Alpha matte guard could not restore {}.{}", GLSM_CONFIG_CLASS, OVERRIDE_FIELD, failure);
         }
     }
 
-    /** Resolution, cached per class name so an absent hook costs one lookup and one log line for the session. */
+    /** Resolution, cached per class pair so an absent hook costs one lookup and one log line for the session. */
     private static final class Hook {
 
         private static final Map<String, Object> CACHE = new ConcurrentHashMap<>();
         private static final Object ABSENT = new Object();
 
-        private Hook() {}
+        private final Field field;
+        private final Method setter;
 
-        static Field resolve(String configClassName) {
-            Object cached = CACHE.get(configClassName);
-            if (cached != null) return cached == ABSENT ? null : (Field) cached;
+        private Hook(Field field, Method setter) {
+            this.field = field;
+            this.setter = setter;
+        }
+
+        boolean get() throws IllegalAccessException {
+            return field.getBoolean(null);
+        }
+
+        void set(boolean value) throws ReflectiveOperationException {
+            if (setter != null) {
+                setter.invoke(null, Boolean.valueOf(value));
+            } else {
+                field.setBoolean(null, value);
+            }
+        }
+
+        static Hook resolve(String configClassName, String blendClassName) {
+            String key = blendClassName == null ? configClassName : configClassName + '|' + blendClassName;
+            Object cached = CACHE.get(key);
+            if (cached != null) return cached == ABSENT ? null : (Hook) cached;
             Object result;
             try {
                 Field field = Class.forName(configClassName)
                     .getField(OVERRIDE_FIELD);
                 field.setAccessible(true);
-                result = field;
+                Method setter = resolveSetter(blendClassName);
+                result = new Hook(field, setter);
                 WikiShot.LOG.info(
-                    "Offscreen alpha matte protected through Angelica: field={}.{}. Blend functions that would "
-                        + "overwrite destination alpha are corrected to (GL_ONE, GL_ONE_MINUS_SRC_ALPHA) for the "
-                        + "duration of each render; colour terms are untouched.",
+                    "Offscreen alpha matte protected through Angelica: field={}.{}, setter={}. Blend functions "
+                        + "that would overwrite destination alpha are corrected to (GL_ONE, GL_ONE_MINUS_SRC_ALPHA) "
+                        + "for the duration of each render; colour terms are untouched.",
                     configClassName,
-                    OVERRIDE_FIELD);
+                    OVERRIDE_FIELD,
+                    setter != null ? blendClassName + '.' + SET_OVERRIDE_METHOD : "direct-field");
             } catch (ClassNotFoundException | NoSuchFieldException | RuntimeException | LinkageError absent) {
                 result = ABSENT;
                 WikiShot.LOG.warn(
@@ -181,8 +210,21 @@ final class AlphaMatteGuard implements AutoCloseable {
                     OVERRIDE_FIELD,
                     String.valueOf(absent));
             }
-            CACHE.put(configClassName, result);
-            return result == ABSENT ? null : (Field) result;
+            CACHE.put(key, result);
+            return result == ABSENT ? null : (Hook) result;
+        }
+
+        private static Method resolveSetter(String blendClassName) {
+            if (blendClassName == null || blendClassName.isEmpty()) return null;
+            try {
+                Method method = Class.forName(blendClassName)
+                    .getMethod(SET_OVERRIDE_METHOD, boolean.class);
+                if (!Modifier.isStatic(method.getModifiers())) return null;
+                method.setAccessible(true);
+                return method;
+            } catch (ClassNotFoundException | NoSuchMethodException | RuntimeException | LinkageError ignored) {
+                return null;
+            }
         }
     }
 }

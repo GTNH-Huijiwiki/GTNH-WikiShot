@@ -6,6 +6,28 @@
 
 ---
 
+## v1.0.3
+
+### Added
+
+- **GT 原生转子覆盖层**：大涡轮、工业离心机、Spinmatron 等 GT 多方块支持按原生协议呈现转子覆盖层，并在会话结束时安全清理。
+- **骷髅子类变体泛化**：所有已注册的 `EntitySkeleton` 子类自动提供对应的普通/凋灵变体，无需逐模组维护名单。
+- **暮色森林与神秘时代实体适配**：补充暮色雪女王冰盾、雪怪护甲以及神秘 4 污秽孢子与污秽蜂群的证件照准备逻辑。
+- **扩展村民职业变体支持**：兼容 Village Names 等替换原版 `RenderVillager` 的模组环境（含职业 5 / 傻子村民），并增强缺失本地化时的安全回退。
+
+### Fixed
+
+- **适配 GTNH 2.9.2（BlockRenderer6343 1.4.25 与 Angelica 2.2.46）**：
+  - 兼容 `BlockRenderer6343` 1.4.25 的 `ConstructableData.getChannelMaxTierMap()` 及多通道 `itemChannels` 集合结构（同时保留对旧版 `getChannelData()` 的回退），恢复 GT 多方块通道/等级表与等级方块名称标签读取。
+  - 离屏 alpha 遮罩守卫优先通过 `Angelica` 2.2.46 新增的 `GLSMBlend.setHudCacheOverride(boolean)` 同步刷新混合状态缓存，旧版环境自动回退到直接字段写入。
+- **选区渲染同步 Forge 世界渲染通道标记** —— 选区离屏渲染切换 `ForgeHooksClient.setRenderPass` 时同步维护 `worldRenderPass`，避免依赖 `getWorldRenderPass()` 的渲染器不输出几何体。
+
+### Changed
+
+- 移除已被正式 GT 多方块运行态取代的实验性特效模块。
+
+---
+
 ## v1.0.2
 
 ### Fixed
