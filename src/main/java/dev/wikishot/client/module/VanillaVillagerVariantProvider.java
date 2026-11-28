@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import net.minecraft.client.renderer.entity.RenderManager;
+import net.minecraft.client.renderer.entity.RenderVillager;
 import net.minecraft.client.resources.I18n;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.passive.EntityVillager;
@@ -50,9 +52,11 @@ import dev.wikishot.WikiShot;
  * </p>
  *
  * <ul>
- * <li>A registered id with no registered skin — {@code getVillagerSkin} hands back the plain villager texture.
- * Village Names is the example in this pack: it calls {@code registerVillagerId} but never
- * {@code registerVillagerSkin}.</li>
+ * <li>A registered id with no registered skin — {@code getVillagerSkin} hands back the plain villager texture —
+ * <em>while the villager renderer is still vanilla {@code RenderVillager}</em>. A mod that replaces the renderer
+ * decides the look itself: Village Names registers id 5 without a skin, then its {@code RenderVillagerModern}
+ * checks {@code getProfession() == 5} and layers {@code profession/nitwit.png}. Dropping the id there would drop
+ * a profession the player can see.</li>
  * <li>A second id that resolves to a skin another id already claimed.</li>
  * </ul>
  *
@@ -71,6 +75,12 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
         new VanillaProfession(1, "librarian", "Librarian", "图书管理员"), new VanillaProfession(2, "priest", "Priest", "牧师"),
         new VanillaProfession(3, "blacksmith", "Blacksmith", "铁匠"),
         new VanillaProfession(4, "butcher", "Butcher", "屠夫") };
+
+    /**
+     * Post-1.14 vanilla profession ids that 1.7.10 lacks and mods backport under the vanilla name, used only to
+     * name an id that has no skin of its own. Translated through {@code entity.Villager.<name>}.
+     */
+    private static final Map<Integer, String> BACKPORTED = Collections.singletonMap(Integer.valueOf(5), "nitwit");
 
     private final Map<String, Integer> professionsByVariantId = new LinkedHashMap<>();
     private List<EntityVariantDescriptor> cachedVariants = Collections.emptyList();
@@ -145,7 +155,8 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
             int id = entry.getKey()
                 .intValue();
             ResourceLocation skin = entry.getValue();
-            String skinKey = skin.getResourceDomain() + ':' + skin.getResourcePath();
+            boolean ownSkin = !DEFAULT_SKIN.equals(skin);
+            String skinKey = ownSkin ? skin.getResourceDomain() + ':' + skin.getResourcePath() : "profession:" + id;
             if (!claimedSkins.add(skinKey)) {
                 skipped++;
                 WikiShot.LOG.info(
@@ -155,9 +166,14 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
                     skinKey);
                 continue;
             }
-            String variantId = uniqueVariantId(skin, id, usedVariantIds);
-            String englishName = humanize(skinName(skin));
-            String chineseName = localizedName(skin);
+            String backported = BACKPORTED.get(Integer.valueOf(id));
+            String name = ownSkin ? skinName(skin) : backported != null ? backported : "profession_" + id;
+            String variantId = uniqueVariantId(
+                ownSkin ? skin.getResourceDomain() + "_" + name : name,
+                id,
+                usedVariantIds);
+            String englishName = humanize(name);
+            String chineseName = ownSkin ? localizedName(skin) : translate("entity.Villager." + name);
             variants.add(
                 register(
                     variantId,
@@ -187,6 +203,7 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
      */
     private static Map<Integer, ResourceLocation> moddedProfessionsById() {
         Map<Integer, ResourceLocation> resolved = new TreeMap<>();
+        boolean villagerRendererReplaced = villagerRendererReplaced();
         Collection<Integer> registered;
         try {
             registered = VillagerRegistry.getRegisteredVillagers();
@@ -197,6 +214,10 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
             if (id == null || id.intValue() <= 4) continue;
             try {
                 ResourceLocation skin = VillagerRegistry.getVillagerSkin(id.intValue(), DEFAULT_SKIN);
+                if ((skin == null || DEFAULT_SKIN.equals(skin)) && villagerRendererReplaced) {
+                    resolved.put(id, DEFAULT_SKIN);
+                    continue;
+                }
                 if (skin == null || DEFAULT_SKIN.equals(skin)) {
                     WikiShot.LOG.info(
                         "Villager profession has no own skin and would duplicate the default villager: module={}, "
@@ -215,6 +236,16 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
             }
         }
         return resolved;
+    }
+
+    /** Whether a mod replaced the villager renderer, in which case the registry skin is not what gets drawn. */
+    private static boolean villagerRendererReplaced() {
+        try {
+            Object renderer = RenderManager.instance.getEntityClassRenderObject(EntityVillager.class);
+            return renderer != null && renderer.getClass() != RenderVillager.class;
+        } catch (RuntimeException | LinkageError failure) {
+            return false;
+        }
     }
 
     private EntityVariantDescriptor register(String variantId, String englishName, String chineseName, int profession,
@@ -267,8 +298,8 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
      * Prefers the skin name over the numeric id so the subject id survives a config change that renumbers the
      * profession, and prefixes the resource domain so two packs cannot collide on a bare name.
      */
-    private static String uniqueVariantId(ResourceLocation skin, int profession, Set<String> used) {
-        String base = sanitize(skin.getResourceDomain() + "_" + skinName(skin));
+    private static String uniqueVariantId(String name, int profession, Set<String> used) {
+        String base = sanitize(name);
         if (base.isEmpty()) base = "profession";
         String candidate = base;
         if (!used.add(candidate)) {
@@ -287,19 +318,21 @@ public final class VanillaVillagerVariantProvider implements EntityVariantProvid
         String name = skinName(skin);
         for (String key : new String[] { "entity." + skin.getResourceDomain() + "." + name + ".name",
             "entity." + name + ".name", "entity.villager." + name }) {
-            try {
-                String translated = I18n.format(key);
-                if (!translated.equals(key) && !translated.trim()
-                    .isEmpty()) {
-                    return translated.trim();
-                }
-            } catch (RuntimeException | LinkageError failure) {
-                // I18n throws while the client locale is still null. A missing translation must never cost the
-                // whole catalog, so fall through to the English name.
-                return "";
-            }
+            String translated = translate(key);
+            if (!translated.isEmpty()) return translated;
         }
         return "";
+    }
+
+    private static String translate(String key) {
+        try {
+            String translated = I18n.format(key);
+            return translated.equals(key) ? "" : translated.trim();
+        } catch (RuntimeException | LinkageError failure) {
+            // I18n throws while the client locale is still null. A missing translation must never cost the
+            // whole catalog, so fall through to the English name.
+            return "";
+        }
     }
 
     private static String vanillaSkinKey(int profession) {

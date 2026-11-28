@@ -11,7 +11,9 @@ import java.util.List;
 import net.minecraft.client.renderer.entity.Render;
 import net.minecraft.client.renderer.entity.RenderManager;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLiving;
 import net.minecraft.entity.EntityLivingBase;
+import net.minecraft.util.Vec3;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.module.CompositeSubjectAdapter;
@@ -22,6 +24,8 @@ public final class TwilightForestCompositeSubjectAdapter implements CompositeSub
 
     private static final String NAGA = "twilightforest.entity.boss.EntityTFNaga";
     private static final String HYDRA = "twilightforest.entity.boss.EntityTFHydra";
+    private static final String SNOW_QUEEN = "twilightforest.entity.boss.EntityTFSnowQueen";
+    private static final String SNOW_GUARDIAN = "twilightforest.entity.EntityTFSnowGuardian";
     private static final String HYDRA_HEAD = "twilightforest.entity.boss.EntityTFHydraHead";
     private static final int ACTIVE_HYDRA_HEADS = 3;
     private static final double HYDRA_CENTER_HEAD_HEIGHT = 8.0D;
@@ -34,7 +38,9 @@ public final class TwilightForestCompositeSubjectAdapter implements CompositeSub
     public boolean supports(Entity subject) {
         String className = subject.getClass()
             .getName();
-        return NAGA.equals(className) || HYDRA.equals(className);
+        return NAGA.equals(className) || HYDRA.equals(className)
+            || SNOW_QUEEN.equals(className)
+            || SNOW_GUARDIAN.equals(className);
     }
 
     @Override
@@ -50,6 +56,17 @@ public final class TwilightForestCompositeSubjectAdapter implements CompositeSub
                     .getName())) {
                 return prepareHydra(subject, renderManager);
             }
+            if (SNOW_QUEEN.equals(
+                subject.getClass()
+                    .getName())) {
+                return prepareSnowQueen(subject, renderManager);
+            }
+            if (SNOW_GUARDIAN.equals(
+                subject.getClass()
+                    .getName())) {
+                // Its body is invisible; Twilight Forest equips the visible armor only during spawn initialization.
+                ((EntityLiving) subject).onSpawnWithEgg(null);
+            }
             return CompositeSubjectAdapter.vanilla()
                 .prepare(subject, renderManager);
         } catch (ReflectiveOperationException failure) {
@@ -61,6 +78,27 @@ public final class TwilightForestCompositeSubjectAdapter implements CompositeSub
                     .getName() + ": " + cause,
                 cause);
         }
+    }
+
+    private static Prepared prepareSnowQueen(Entity queen, RenderManager renderManager)
+        throws ReflectiveOperationException {
+        Entity[] shields = queen.getParts();
+        Method shieldPosition = queen.getClass()
+            .getMethod("getIceShieldPosition", float.class, float.class);
+        for (int index = 0; index < shields.length; index++) {
+            Entity shield = shields[index];
+            if (shield == null) continue;
+            float angle = 60.0F * index + queen.ticksExisted * 5.0F;
+            if (index == shields.length - 1) {
+                shield.setPosition(queen.posX, queen.posY - 1.0D, queen.posZ);
+            } else {
+                Vec3 position = (Vec3) shieldPosition.invoke(queen, angle, 1.0F);
+                shield.setPosition(position.xCoord, position.yCoord, position.zCoord);
+            }
+            shield.rotationYaw = angle;
+        }
+        return CompositeSubjectAdapter.vanilla()
+            .prepare(queen, renderManager);
     }
 
     private static Prepared prepareNaga(Entity naga, RenderManager renderManager) {
