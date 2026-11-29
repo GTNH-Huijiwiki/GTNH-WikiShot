@@ -2,6 +2,7 @@ package dev.wikishot.client.gui.contract;
 
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /** GUI-facing feature module. It owns subjects and framing policy, while render targets remain generic. */
 public interface RenderModule {
@@ -14,8 +15,27 @@ public interface RenderModule {
     /** Opens only the selected subject. Calls must remain on the Minecraft render thread. */
     RenderSubjectSession openSession(String subjectId) throws Exception;
 
+    /**
+     * Opens the selected subject using an explicit snapshot of parameter values instead of the module's live GUI
+     * selection.
+     *
+     * <p>
+     * Queued exports call this overload so multiple jobs for the same subject with different presets render their
+     * own snapshotted state without mutating the live preview.
+     * </p>
+     */
+    default RenderSubjectSession openSession(String subjectId, Map<String, String> parameterOverrides)
+        throws Exception {
+        return openSession(subjectId);
+    }
+
     /** Suggested file stem before sanitization; the path policy adds extension and collision suffixes. */
     String exportFileStem(String subjectId);
+
+    /** Suggested file stem computed from an explicit parameter snapshot (used by queued exports). */
+    default String exportFileStem(String subjectId, Map<String, String> parameterOverrides) {
+        return exportFileStem(subjectId);
+    }
 
     CameraInteractionState defaultCamera();
 

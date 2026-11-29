@@ -48,7 +48,7 @@ public final class ExportService {
         try {
             validate(module, request, session, calibrationCache);
             RenderEnvironmentGate.validate(minecraft, runId, channel, request.output.width, request.output.height);
-            if (session == null) session = module.openSession(request.subjectId);
+            if (session == null) session = module.openSession(request.subjectId, request.subjectParameters);
             SilhouetteCameraCalibrator.Calibration calibration = calibrationCache.resolve(
                 request.moduleId,
                 request.subjectId,
@@ -80,7 +80,7 @@ public final class ExportService {
             File output = ExportPathResolver.allocatePng(
                 minecraft.mcDataDir,
                 request.moduleId,
-                module.exportFileStem(request.subjectId),
+                module.exportFileStem(request.subjectId, request.subjectParameters),
                 exportDate);
             writeAndVerify(rendered.image, output, request.output.width, request.output.height);
             long elapsed = System.nanoTime() - started;

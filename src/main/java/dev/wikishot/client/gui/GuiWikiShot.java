@@ -25,6 +25,8 @@ import dev.wikishot.client.gui.contract.ModuleActionResult;
 import dev.wikishot.client.gui.contract.RenderModule;
 import dev.wikishot.client.gui.contract.RenderModuleRegistry;
 import dev.wikishot.client.gui.contract.RenderSubjectDescriptor;
+import dev.wikishot.client.gui.contract.SubjectParameter;
+import dev.wikishot.client.gui.contract.SubjectParameters;
 
 public final class GuiWikiShot extends GuiScreen {
 
@@ -280,13 +282,15 @@ public final class GuiWikiShot extends GuiScreen {
         if (batchPanel.consumeAddRequested()) enqueueCurrent(module, subject);
         if (batchPanel.consumeAddFilteredRequested()) enqueueFiltered(module);
         if (parameterPanel.consumeExportRequested() && subject != null) {
+            SubjectParameters snapshot = module.subjectParameters(subject.id);
             parameterPanel.showStatus(
                 previewController.export(
                     new ExportRequest(
                         module.descriptor().id,
                         subject.id,
                         parameterPanel.camera(),
-                        parameterPanel.output())));
+                        parameterPanel.output(),
+                        snapshot.values())));
         }
     }
 
@@ -571,16 +575,36 @@ public final class GuiWikiShot extends GuiScreen {
             return;
         }
         try {
+            SubjectParameters snapshot = module.subjectParameters(subject.id);
+            String queueDisplayName = queueDisplayName(subject, snapshot);
             BatchExportJob job = BatchExportController.INSTANCE.enqueue(
-                new ExportRequest(module.descriptor().id, subject.id, parameterPanel.camera(), parameterPanel.output()),
-                subject.displayName(),
+                new ExportRequest(
+                    module.descriptor().id,
+                    subject.id,
+                    parameterPanel.camera(),
+                    parameterPanel.output(),
+                    snapshot.values()),
+                queueDisplayName,
                 BatchExportJob.Source.GUI);
-            batchPanel.showStatus(I18n.format("gui.wikishot.batch.queued", job.id, subject.displayName()));
+            batchPanel.showStatus(I18n.format("gui.wikishot.batch.queued", job.id, queueDisplayName));
             if (!batchPanel.isExpanded()) batchPanel.toggle();
         } catch (IllegalArgumentException | IllegalStateException failure) {
             batchPanel.showStatus(failure.getMessage());
             if (!batchPanel.isExpanded()) batchPanel.toggle();
         }
+    }
+
+    private static String queueDisplayName(RenderSubjectDescriptor subject, SubjectParameters snapshot) {
+        String base = subject.displayName();
+        if (snapshot == null || snapshot.isEmpty()) return base;
+        StringBuilder summary = new StringBuilder();
+        for (SubjectParameter definition : snapshot.definitions) {
+            String value = snapshot.displayValue(definition.id);
+            if (value == null || value.isEmpty()) continue;
+            if (summary.length() > 0) summary.append(", ");
+            summary.append(value);
+        }
+        return summary.length() == 0 ? base : base + " · " + summary;
     }
 
     private void enqueueFiltered(RenderModule module) {

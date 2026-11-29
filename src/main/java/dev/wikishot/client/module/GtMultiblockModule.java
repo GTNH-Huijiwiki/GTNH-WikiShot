@@ -134,6 +134,11 @@ public final class GtMultiblockModule implements RenderModule {
 
     @Override
     public RenderSubjectSession openSession(String subjectId) {
+        return openSession(subjectId, null);
+    }
+
+    @Override
+    public RenderSubjectSession openSession(String subjectId, Map<String, String> parameterOverrides) {
         GtMultiblockEntry entry = entries().get(subjectId);
         if (entry == null) throw new IllegalArgumentException("Unknown multiblock subject: " + subjectId);
         if (GtMultiblockAccess.resolved() == null) {
@@ -147,7 +152,8 @@ public final class GtMultiblockModule implements RenderModule {
         parameters.ensureMeasured(minecraft.theWorld, entry);
         // The whole snapshot, not just the variant: two coil tiers produce different structures and must not
         // share a cache entry.
-        MultiblockStructureParameters structureParameters = parameters.structureParameters(subjectId);
+        MultiblockStructureParameters structureParameters = parameters
+            .structureParameters(subjectId, parameterOverrides);
         String cacheKey = subjectId + '@' + structureParameters.cacheKey();
         BlockScene cached;
         synchronized (sceneCache) {
@@ -265,11 +271,16 @@ public final class GtMultiblockModule implements RenderModule {
      */
     @Override
     public String exportFileStem(String subjectId) {
+        return exportFileStem(subjectId, null);
+    }
+
+    @Override
+    public String exportFileStem(String subjectId, Map<String, String> parameterOverrides) {
         GtMultiblockEntry entry = entries().get(subjectId);
         if (entry == null) return subjectId;
         if (!parameters.hasParameters(subjectId)) return entry.subjectId;
         return entry.subjectId + "-"
-            + parameters.structureParameters(subjectId)
+            + parameters.structureParameters(subjectId, parameterOverrides)
                 .exportSummary();
     }
 

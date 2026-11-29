@@ -102,14 +102,29 @@ public final class RegionRenderModule implements RenderModule {
 
     @Override
     public RenderSubjectSession openSession(String subjectId) {
+        return openSession(subjectId, null);
+    }
+
+    @Override
+    public RenderSubjectSession openSession(String subjectId, Map<String, String> parameterOverrides) {
         if (!CURRENT_SUBJECT_ID.equals(subjectId) || importedSnapshot == null) {
             throw new IllegalArgumentException("Unknown imported region: " + subjectId);
         }
+        boolean effectiveIncludeEntities = includeEntities;
+        boolean effectiveBeaconBeam = beaconBeam;
+        if (parameterOverrides != null && !parameterOverrides.isEmpty()) {
+            String entitiesValue = parameterOverrides.get(INCLUDE_ENTITIES_PARAMETER);
+            if ("true".equalsIgnoreCase(entitiesValue)) effectiveIncludeEntities = true;
+            else if ("false".equalsIgnoreCase(entitiesValue)) effectiveIncludeEntities = false;
+            String beaconValue = parameterOverrides.get(BEACON_BEAM_PARAMETER);
+            if ("true".equalsIgnoreCase(beaconValue)) effectiveBeaconBeam = true;
+            else if ("false".equalsIgnoreCase(beaconValue)) effectiveBeaconBeam = false;
+        }
         BlockScene scene = importedSnapshot;
-        if (beaconBeam && beaconPlan.supported()) {
+        if (effectiveBeaconBeam && beaconPlan.supported()) {
             scene = new BeaconBeamScene(scene, beaconPlan, BeaconBeamState.ON);
         }
-        return new RegionRenderSession(Minecraft.getMinecraft(), scene, lighting, includeEntities);
+        return new RegionRenderSession(Minecraft.getMinecraft(), scene, lighting, effectiveIncludeEntities);
     }
 
     /**

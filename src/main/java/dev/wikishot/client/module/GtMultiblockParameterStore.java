@@ -312,9 +312,17 @@ final class GtMultiblockParameterStore {
 
     /** The parameter snapshot a build should use; always legal for whatever has been measured. */
     MultiblockStructureParameters structureParameters(String subjectId) {
+        return structureParameters(subjectId, null);
+    }
+
+    /**
+     * Resolves a parameter snapshot using explicit string overrides when supplied (for queued exports), falling back
+     * to the store's live values when {@code overrides} is null or empty. Never mutates stored values.
+     */
+    MultiblockStructureParameters structureParameters(String subjectId, Map<String, String> overrides) {
         Measurement measurement = measurements.get(subjectId);
         if (measurement == null) return MultiblockStructureParameters.defaults();
-        Map<String, Integer> chosen = chosenValues(subjectId, measurement);
+        Map<String, Integer> chosen = chosenValues(subjectId, measurement, overrides);
         Map<String, Integer> channelTiers = new LinkedHashMap<>();
         for (String channel : measurement.channels.keySet()) {
             channelTiers.put(channel, chosen.get(CHANNEL_PREFIX + channel));
@@ -346,7 +354,28 @@ final class GtMultiblockParameterStore {
      * </p>
      */
     private Map<String, Integer> chosenValues(String subjectId, Measurement measurement) {
-        Map<String, Integer> stored = values.get(subjectId);
+        return chosenValues(subjectId, measurement, null);
+    }
+
+    private Map<String, Integer> chosenValues(String subjectId, Measurement measurement,
+        Map<String, String> overrides) {
+        Map<String, Integer> stored;
+        if (overrides != null && !overrides.isEmpty()) {
+            stored = new LinkedHashMap<>();
+            for (Map.Entry<String, String> entry : overrides.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                try {
+                    stored.put(
+                        entry.getKey(),
+                        Integer.valueOf(
+                            Integer.parseInt(
+                                entry.getValue()
+                                    .trim())));
+                } catch (NumberFormatException ignored) {}
+            }
+        } else {
+            stored = values.get(subjectId);
+        }
         Map<String, Integer> resolved = new LinkedHashMap<>();
         resolved.put(EFFECT_PARAMETER, Integer.valueOf(pick(stored, EFFECT_PARAMETER, effectValues(subjectId))));
         resolved

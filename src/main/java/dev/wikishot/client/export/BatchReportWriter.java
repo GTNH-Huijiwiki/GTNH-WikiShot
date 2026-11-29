@@ -91,6 +91,13 @@ final class BatchReportWriter {
                 .getAbsolutePath());
         if (!job.error()
             .isEmpty()) json.addProperty("error", job.error());
+        if (!job.request.subjectParameters.isEmpty()) {
+            JsonObject parametersJson = new JsonObject();
+            for (java.util.Map.Entry<String, String> entry : job.request.subjectParameters.entrySet()) {
+                parametersJson.addProperty(entry.getKey(), entry.getValue());
+            }
+            json.add("subjectParameters", parametersJson);
+        }
 
         CameraInteractionState camera = job.request.camera;
         JsonObject cameraJson = new JsonObject();

@@ -2,6 +2,7 @@ package dev.wikishot.client.export;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import dev.wikishot.client.gui.contract.CameraInteractionState;
 import dev.wikishot.client.gui.contract.ExportRequest;
@@ -35,15 +36,24 @@ public final class BatchDumpService {
         BatchExportController queue = BatchExportController.INSTANCE;
         List<BatchExportJob> existing = queue.snapshot();
         List<RenderSubjectDescriptor> additions = new ArrayList<>();
+        List<ExportRequest> requests = new ArrayList<>();
         int matched = 0;
         int duplicates = 0;
         for (RenderSubjectDescriptor subject : subjects) {
             matched++;
-            ExportRequest request = new ExportRequest(module.descriptor().id, subject.id, camera, output);
+            Map<String, String> subjectParameters = module.subjectParameters(subject.id)
+                .values();
+            ExportRequest request = new ExportRequest(
+                module.descriptor().id,
+                subject.id,
+                camera,
+                output,
+                subjectParameters);
             if (contains(existing, request) || contains(additions, subject.id)) {
                 duplicates++;
             } else {
                 additions.add(subject);
+                requests.add(request);
             }
         }
         if (matched == 0) throw new IllegalArgumentException("Batch dump matched no subjects");
@@ -52,8 +62,8 @@ public final class BatchDumpService {
             throw new IllegalStateException(
                 "Batch dump needs " + additions.size() + " free queue slots, but only " + remaining + " remain");
         }
-        for (RenderSubjectDescriptor subject : additions) {
-            queue.enqueueDump(new ExportRequest(module.descriptor().id, subject.id, camera, output), subject, source);
+        for (int index = 0; index < additions.size(); index++) {
+            queue.enqueueDump(requests.get(index), additions.get(index), source);
         }
         return new Result(matched, additions.size(), duplicates);
     }
@@ -74,6 +84,7 @@ public final class BatchDumpService {
 
     private static boolean sameRequest(ExportRequest left, ExportRequest right) {
         return left.moduleId.equals(right.moduleId) && left.subjectId.equals(right.subjectId)
+            && left.subjectParameters.equals(right.subjectParameters)
             && left.output.width == right.output.width
             && left.output.height == right.output.height
             && left.output.background.red == right.output.background.red
