@@ -183,8 +183,11 @@ interface SnapshotStatePreparation {
      */
     final class Registry {
 
-        private static final List<SnapshotStatePreparation> PARTICIPANTS = Collections
-            .unmodifiableList(new ArrayList<>(Collections.singletonList(new EnderIoTelePadPreparation())));
+        private static final List<SnapshotStatePreparation> PARTICIPANTS = Collections.unmodifiableList(
+            java.util.Arrays.<SnapshotStatePreparation>asList(
+                new EnderIoTelePadPreparation(),
+                new ThaumcraftSnapshotPreparation(),
+                new SgCraftSnapshotPreparation()));
 
         private Registry() {}
 

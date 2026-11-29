@@ -310,13 +310,13 @@ final class RegionRenderSession implements RenderSubjectSession {
             drawOrder.begin(RegionDrawOrder.Stage.OPAQUE_BLOCKS);
             int opaqueRendered = renderBlockPass(renderer, 0);
             drawOrder.begin(RegionDrawOrder.Stage.TILE_ENTITIES_PASS_0);
-            int tileEntitiesRendered = renderTileEntities(sortedTileEntities, 0);
+            int tileEntitiesRendered = renderTileEntities(sortedTileEntities, modelView, 0);
             drawOrder.begin(RegionDrawOrder.Stage.ENTITIES_PASS_0);
             renderEntities(modelView, 0);
             drawOrder.begin(RegionDrawOrder.Stage.TRANSLUCENT_BLOCKS);
             int translucentRendered = renderTranslucentPass(renderer, translucentBlocks);
             drawOrder.begin(RegionDrawOrder.Stage.TILE_ENTITIES_PASS_1);
-            tileEntitiesRendered += renderTileEntities(sortedTileEntities, 1);
+            tileEntitiesRendered += renderTileEntities(sortedTileEntities, modelView, 1);
             drawOrder.begin(RegionDrawOrder.Stage.ENTITIES_PASS_1);
             renderEntities(modelView, 1);
             drawOrder.begin(RegionDrawOrder.Stage.TRANSLUCENT_DEPTH_MASK);
@@ -713,7 +713,7 @@ final class RegionRenderSession implements RenderSubjectSession {
         return sorted;
     }
 
-    private int renderTileEntities(List<TileEntityDepth> sorted, int pass) {
+    private int renderTileEntities(List<TileEntityDepth> sorted, FloatBuffer modelView, int pass) {
         if (sorted.isEmpty()) return 0;
         RegionForgeRenderPass.set(pass);
         TileEntityRendererDispatcher dispatcher = TileEntityRendererDispatcher.instance;
@@ -755,6 +755,17 @@ final class RegionRenderSession implements RenderSubjectSession {
                     int packed = blockAccess
                         .getLightBrightnessForSkyBlocks(tileEntity.xCoord, tileEntity.yCoord, tileEntity.zCoord, 0);
                     OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, packed & 65535, packed >>> 16);
+                    if (ThaumcraftNodeRenderHelper.isAuraNode(tileEntity) && ThaumcraftNodeRenderHelper
+                        .renderAuraNode(minecraft, snapshotWorld, tileEntity, scene, modelView)) {
+                        rendered++;
+                        continue;
+                    }
+                    if (ThaumcraftNodeRenderHelper.isJarNode(tileEntity)) {
+                        ThaumcraftNodeRenderHelper
+                            .renderJarNode(minecraft, snapshotWorld, dispatcher, tileEntity, scene, modelView);
+                        rendered++;
+                        continue;
+                    }
                     dispatcher.renderTileEntityAt(
                         tileEntity,
                         tileEntity.xCoord - scene.contentMinimumX(),

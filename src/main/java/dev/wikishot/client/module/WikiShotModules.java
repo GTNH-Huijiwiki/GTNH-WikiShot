@@ -11,7 +11,8 @@ public final class WikiShotModules {
             new EntityPortraitModule(),
             new RegionRenderModule(),
             new EntityVariantPortraitModule(),
-            new GtMultiblockModule()));
+            new GtMultiblockModule(),
+            new OtherMultiblockModule()));
 
     private WikiShotModules() {}
 
