@@ -83,6 +83,11 @@ final class NanoForgeRunningEffect implements MultiblockRunningEffect {
     }
 
     @Override
+    public boolean supports(int triggerStackSize) {
+        return triggerStackSize >= MINIMUM_VARIANT;
+    }
+
+    @Override
     public String unavailableReason() {
         if (GtNativeEffectAccess
             .block(GtNativeEffectAccess.GREGTECH_API_CLASS, GtNativeEffectAccess.NANO_FORGE_RENDER_BLOCK_FIELD)

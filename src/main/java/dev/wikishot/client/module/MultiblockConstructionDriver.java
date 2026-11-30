@@ -471,8 +471,9 @@ final class MultiblockConstructionDriver {
         diagnostics.reset();
         Object environment;
         try {
-            environment = access
-                .createSurvivalEnvironment(access.createCreativeItemSource(diagnostics), world.previewActor());
+            environment = access.createSurvivalEnvironment(
+                access.createCreativeItemSource(controller, diagnostics),
+                world.previewActor());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             WikiShot.LOG.info(
                 "Structure candidate fill skipped, no survival environment: module={}, subject={}, stage={}, "
@@ -848,8 +849,9 @@ final class MultiblockConstructionDriver {
         diagnostics.reset();
         Object environment;
         try {
-            environment = access
-                .createSurvivalEnvironment(access.createCreativeItemSource(diagnostics), world.previewActor());
+            environment = access.createSurvivalEnvironment(
+                access.createCreativeItemSource(controller, diagnostics),
+                world.previewActor());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             throw new StageFailure(
                 STAGE_CONSTRUCT,
@@ -961,7 +963,23 @@ final class MultiblockConstructionDriver {
                 new BlockPosition(ORIGIN_X, ORIGIN_Y, ORIGIN_Z),
                 PreviewStructureFacing.of(attempt.controller, FRONT_FACING));
         MultiblockEffectInstallation installation = installRunningEffect(entry, attempt, parameters, access);
+        if (parameters != null && parameters.controllerActive) activateController(entry, attempt);
         return freeze(entry, attempt, path, fallbackReason, installation, parameters, formedState, started);
+    }
+
+    private static void activateController(GtMultiblockEntry entry, Attempt attempt) {
+        TileEntity tile = attempt.world == null ? null : attempt.world.getTileEntity(ORIGIN_X, ORIGIN_Y, ORIGIN_Z);
+        GtRotorOverlayAccess access = GtRotorOverlayAccess.resolved();
+        if (access == null || !access.isMachine(tile)) {
+            WikiShot.LOG.warn(
+                "Controller could not be shown active: subject={}, tile={}",
+                entry.subjectId,
+                tile == null ? "none"
+                    : tile.getClass()
+                        .getName());
+            return;
+        }
+        access.setActive(tile, true);
     }
 
     /**

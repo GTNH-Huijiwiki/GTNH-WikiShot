@@ -1,8 +1,10 @@
 package dev.wikishot.client.export;
 
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Arrays;
 
 import javax.imageio.IIOImage;
@@ -12,6 +14,7 @@ import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.ImageOutputStream;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 
 import com.luciad.imageio.webp.CompressionType;
 import com.luciad.imageio.webp.WebPImageReaderSpi;
@@ -23,7 +26,11 @@ import dev.wikishot.client.gui.contract.ExportFormat;
 /** Writes one rendered picture and reads it back before calling it written. */
 final class ImageFileWriter {
 
-    private static final int WEBP_METHOD = 4;
+    private static final int LOSSLESS_METHOD = 4;
+    /** Five costs about the time four does and writes a little less; six takes ten times as long. */
+    private static final int LOSSY_METHOD = 5;
+    /** A structure picture's quality, and what it falls back to when a very large picture is over the limit. */
+    private static final float[] STRUCTURE_QUALITIES = { 0.9F, 0.85F, 0.8F, 0.7F, 0.6F };
 
     private ImageFileWriter() {}
 
@@ -43,6 +50,42 @@ final class ImageFileWriter {
         verifySize(ImageIO.read(output), image, output);
     }
 
+    /**
+     * Writes a picture of a block structure as lossy WebP, which is a fraction of the lossless size and hardly differs
+     * to the eye. Transparency stays exact.
+     */
+    static void writeStructureWebp(BufferedImage image, File output) throws IOException {
+        byte[] file = null;
+        for (float quality : STRUCTURE_QUALITIES) {
+            file = lossyWebp(image, quality);
+            if (file.length <= AnimationBudget.MAX_BYTES) break;
+        }
+        Files.write(output.toPath(), file);
+        try {
+            WebP.verifyReadable(image, output);
+        } catch (UnsupportedClassVersionError tooOld) {
+            throw new IOException("WebP export needs a Java 11 or newer game; export PNG instead", tooOld);
+        }
+    }
+
+    /** One picture as a still lossless WebP file, for an animation to take its image chunk from. */
+    static byte[] losslessWebp(BufferedImage image) throws IOException {
+        return webpBytes(image, -1.0F);
+    }
+
+    /** The same, lossy at {@code quality} between 0 and 1. The alpha channel stays exact. */
+    static byte[] lossyWebp(BufferedImage image, float quality) throws IOException {
+        return webpBytes(image, quality);
+    }
+
+    private static byte[] webpBytes(BufferedImage image, float quality) throws IOException {
+        try {
+            return WebP.bytes(image, quality);
+        } catch (UnsupportedClassVersionError tooOld) {
+            throw new IOException("WebP export needs a Java 11 or newer game", tooOld);
+        }
+    }
+
     private static void verifySize(BufferedImage read, BufferedImage written, File output) throws IOException {
         if (read == null || read.getWidth() != written.getWidth() || read.getHeight() != written.getHeight()) {
             throw new IOException("Picture verification failed: " + output.getAbsolutePath());
@@ -56,23 +99,52 @@ final class ImageFileWriter {
             verify(image, output);
         }
 
+        static byte[] bytes(BufferedImage image, float quality) throws IOException {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ImageOutputStream stream = new MemoryCacheImageOutputStream(bytes)) {
+                write(image, stream, quality);
+            }
+            return bytes.toByteArray();
+        }
+
         private static void write(BufferedImage image, File output) throws IOException {
+            try (ImageOutputStream stream = ImageIO.createImageOutputStream(output)) {
+                write(image, stream, -1.0F);
+            }
+        }
+
+        /** @param quality the lossy quality, or a negative number for lossless */
+        private static void write(BufferedImage image, ImageOutputStream stream, float quality) throws IOException {
             // The service provider is created directly: the game's class loader does not reliably let ImageIO find
             // plugins on its own.
             ImageWriter writer = new WebPImageWriterSpi().createWriterInstance(null);
-            try (ImageOutputStream stream = ImageIO.createImageOutputStream(output)) {
+            try {
                 WebPWriteParam parameters = (WebPWriteParam) writer.getDefaultWriteParam();
                 parameters.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-                parameters.setCompressionType(CompressionType.Lossless.name());
-                parameters.setCompressionQuality(0.8F);
-                parameters.setMethod(WEBP_METHOD);
+                boolean lossless = quality < 0.0F;
+                parameters.setCompressionType((lossless ? CompressionType.Lossless : CompressionType.Lossy).name());
+                parameters.setCompressionQuality(lossless ? 0.8F : quality);
+                parameters.setMethod(lossless ? LOSSLESS_METHOD : LOSSY_METHOD);
                 parameters.setThreadLevel(0);
                 // Lossless alone may still rewrite the colour of fully transparent pixels.
-                parameters.setExact(true);
+                if (lossless) parameters.setExact(true);
+                // Keeps the hard colour edges of block textures from smearing in lossy frames.
+                else parameters.setUseSharpYUV(true);
                 writer.setOutput(stream);
                 writer.write(null, new IIOImage(image, null, null), parameters);
             } finally {
                 writer.dispose();
+            }
+        }
+
+        /** A lossy file can only be checked for being a picture of the right size. */
+        static void verifyReadable(BufferedImage image, File output) throws IOException {
+            ImageReader reader = new WebPImageReaderSpi().createReaderInstance(null);
+            try (ImageInputStream stream = ImageIO.createImageInputStream(output)) {
+                reader.setInput(stream);
+                verifySize(reader.read(0), image, output);
+            } finally {
+                reader.dispose();
             }
         }
 

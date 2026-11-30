@@ -73,6 +73,8 @@ final class MultiblockStructureParameters {
      * Blast Furnace, keep it either way.
      */
     final boolean hatches;
+    /** Whether the controller itself is frozen in its active state, so it shows its running face. */
+    final boolean controllerActive;
 
     MultiblockStructureParameters(int triggerStackSize, Map<String, Integer> channelTiers) {
         this(triggerStackSize, channelTiers, false);
@@ -99,6 +101,7 @@ final class MultiblockStructureParameters {
         this.beaconBeam = beaconBeam == null ? BeaconBeamState.DEFAULT : beaconBeam;
         this.rotorState = rotorState == null ? GtRotorState.DEFAULT : rotorState;
         this.hatches = true;
+        this.controllerActive = false;
         this.triggerStackSize = Math.max(1, triggerStackSize);
         Map<String, Integer> sorted = new TreeMap<>();
         if (channelTiers != null) {
@@ -114,18 +117,91 @@ final class MultiblockStructureParameters {
         this.channelTiers = Collections.unmodifiableMap(new LinkedHashMap<>(sorted));
     }
 
-    private MultiblockStructureParameters(MultiblockStructureParameters source, boolean hatches) {
+    private MultiblockStructureParameters(MultiblockStructureParameters source, boolean hatches, boolean runningEffect,
+        GtCoilRuntimeState coilRuntime, BeaconBeamState beaconBeam, GtRotorState rotorState, boolean controllerActive) {
         this.channelTiers = source.channelTiers;
         this.triggerStackSize = source.triggerStackSize;
-        this.runningEffect = source.runningEffect;
-        this.coilRuntime = source.coilRuntime;
-        this.beaconBeam = source.beaconBeam;
-        this.rotorState = source.rotorState;
+        this.runningEffect = runningEffect;
+        this.coilRuntime = coilRuntime;
+        this.beaconBeam = beaconBeam;
+        this.rotorState = rotorState;
         this.hatches = hatches;
+        this.controllerActive = controllerActive;
     }
 
     MultiblockStructureParameters withHatches(boolean included) {
-        return included == hatches ? this : new MultiblockStructureParameters(this, included);
+        return included == hatches ? this
+            : new MultiblockStructureParameters(
+                this,
+                included,
+                runningEffect,
+                coilRuntime,
+                beaconBeam,
+                rotorState,
+                controllerActive);
+    }
+
+    /**
+     * The same structure with the machine working: active controller, lit coils and beacons, turning rotor, and its
+     * native effect where there is one to install. A state the structure has nothing for changes nothing.
+     */
+    MultiblockStructureParameters running(boolean effectAvailable) {
+        return new MultiblockStructureParameters(
+            this,
+            hatches,
+            effectAvailable,
+            GtCoilRuntimeState.WORKING,
+            BeaconBeamState.ON,
+            GtRotorState.SPINNING,
+            true);
+    }
+
+    /** The same structure with the machine switched off, whatever the individual switches ask for. */
+    MultiblockStructureParameters stopped(GtRotorState restingRotor) {
+        return new MultiblockStructureParameters(
+            this,
+            hatches,
+            false,
+            GtCoilRuntimeState.STOPPED,
+            BeaconBeamState.OFF,
+            restingRotor,
+            false);
+    }
+
+    /**
+     * The parts of a file name that tell this structure from the machine's default one: the variant and the channels
+     * that differ from it. Empty for the default structure.
+     */
+    String structureName(MultiblockStructureParameters defaults) {
+        StringBuilder name = new StringBuilder();
+        if (triggerStackSize != defaults.triggerStackSize) appendPart(name, "v" + triggerStackSize);
+        for (Map.Entry<String, Integer> entry : channelTiers.entrySet()) {
+            if (!entry.getValue()
+                .equals(defaults.channelTiers.get(entry.getKey()))) {
+                appendPart(name, entry.getKey() + entry.getValue());
+            }
+        }
+        return name.toString();
+    }
+
+    /** The runtime switches that differ from the resting machine, as file name parts. */
+    String runtimeName(MultiblockStructureParameters defaults) {
+        StringBuilder name = new StringBuilder();
+        if (runningEffect) appendPart(name, "fx");
+        if (coilRuntime == GtCoilRuntimeState.WORKING) appendPart(name, "coil");
+        if (beaconBeam == BeaconBeamState.ON) appendPart(name, "beacon");
+        if (rotorState != defaults.rotorState) {
+            appendPart(
+                name,
+                "rotor-" + rotorState.name()
+                    .toLowerCase(java.util.Locale.ROOT));
+        }
+        return name.toString();
+    }
+
+    private static void appendPart(StringBuilder name, String part) {
+        if (name.length() > 0) name.append('_');
+        name.append(part);
     }
 
     static MultiblockStructureParameters defaults() {
@@ -160,6 +236,7 @@ final class MultiblockStructureParameters {
         String rotor = rotorState.cacheToken();
         if (!rotor.isEmpty()) key.append('|')
             .append(rotor);
+        if (controllerActive) key.append("|active=on");
         if (!hatches) key.append("|hatches=off");
         return key.toString();
     }

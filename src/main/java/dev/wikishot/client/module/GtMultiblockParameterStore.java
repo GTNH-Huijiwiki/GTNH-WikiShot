@@ -326,6 +326,41 @@ final class GtMultiblockParameterStore {
     }
 
     /**
+     * The lowest channel tier a machine can work with, where its structure accepts lower ones that no recipe can use.
+     * That tier becomes the machine's default. The Dimensionally Transcendent Plasma Forge starts at awakened draconium
+     * coils, the eleventh coil tier.
+     */
+    private static final Map<String, Map<String, Integer>> LOWEST_USABLE_TIERS = Collections
+        .singletonMap("multimachine.plasmaforge", Collections.singletonMap("coil", 11));
+
+    private static Map<String, int[]> usableTiers(String subjectId, Map<String, int[]> channels) {
+        Map<String, Integer> floors = LOWEST_USABLE_TIERS.get(subjectId);
+        if (floors == null) return channels;
+        Map<String, int[]> usable = new LinkedHashMap<>(channels);
+        for (Map.Entry<String, Integer> floor : floors.entrySet()) {
+            int[] tiers = usable.get(floor.getKey());
+            if (tiers == null) continue;
+            int[] kept = java.util.Arrays.stream(tiers)
+                .filter(tier -> tier >= floor.getValue())
+                .toArray();
+            if (kept.length > 0) usable.put(floor.getKey(), kept);
+        }
+        return usable;
+    }
+
+    /** The structure a machine builds when nothing was chosen, which is what a file name is compared against. */
+    MultiblockStructureParameters defaultParameters(String subjectId) {
+        // A non-empty override map means "ignore the stored values"; this key matches no parameter.
+        return structureParameters(subjectId, Collections.singletonMap("defaults", ""));
+    }
+
+    /** Whether the machine's native running effect can be installed into a structure of this variant. */
+    boolean effectSupports(GtMultiblockEntry entry, int triggerStackSize) {
+        MultiblockRunningEffect effect = MultiblockRunningEffectRegistry.find(entry);
+        return effect != null && effect.unavailableReason() == null && effect.supports(triggerStackSize);
+    }
+
+    /**
      * Resolves a parameter snapshot using explicit string overrides when supplied (for queued exports), falling back
      * to the store's live values when {@code overrides} is null or empty. Never mutates stored values.
      */
@@ -829,7 +864,7 @@ final class GtMultiblockParameterStore {
             entry.subjectId,
             new Measurement(
                 variants,
-                channels,
+                usableTiers(entry.subjectId, channels),
                 channelTierLabels,
                 channelTierLabelsReady,
                 channelSource,
@@ -1023,7 +1058,7 @@ final class GtMultiblockParameterStore {
             entry.subjectId,
             new Measurement(
                 existing.variants,
-                channels.tiers,
+                usableTiers(entry.subjectId, channels.tiers),
                 channels.labels,
                 channels.labelsReady,
                 "blockrenderer",

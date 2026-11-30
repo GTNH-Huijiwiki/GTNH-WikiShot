@@ -13,6 +13,7 @@ import net.minecraft.world.biome.BiomeGenBase;
 import net.minecraft.world.chunk.IChunkProvider;
 import net.minecraft.world.storage.SaveHandlerMP;
 
+import dev.wikishot.client.render.RenderClock;
 import dev.wikishot.selection.BlockPosition;
 
 /** Minimal read-only World facade for TESRs. It only exposes data frozen in one {@link BlockScene}. */
@@ -95,7 +96,8 @@ final class RegionSnapshotWorld extends World {
     @Override
     public long getTotalWorldTime() {
         long frozen = scene.frozenTotalWorldTime();
-        return frozen < 0L ? super.getTotalWorldTime() : frozen;
+        if (frozen >= 0L) return frozen;
+        return RenderClock.isHeld() ? RenderClock.worldTime() : super.getTotalWorldTime();
     }
 
     @Override

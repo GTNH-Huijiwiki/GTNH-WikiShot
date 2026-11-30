@@ -48,6 +48,11 @@ interface MultiblockRunningEffect {
     /** The native {@code TileEntitySpecialRenderer} that will draw the result, for logs and error messages. */
     String rendererClassName();
 
+    /** Whether the structure of this variant has the effect at all; some machines only gain it at higher tiers. */
+    default boolean supports(int triggerStackSize) {
+        return true;
+    }
+
     /** Why this effect cannot run on this client, or {@code null} when it can. Must be cheap and must not throw. */
     String unavailableReason();
 

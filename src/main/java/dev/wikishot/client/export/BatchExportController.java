@@ -35,6 +35,11 @@ public final class BatchExportController {
 
     private BatchExportController() {}
 
+    /** See {@link ExportService#configure}; applies to the jobs the queue runs from now on. */
+    public void configureExports(boolean animations, boolean reuse) {
+        exportService.configure(animations, reuse);
+    }
+
     public BatchExportJob enqueue(ExportRequest request, String displayName, BatchExportJob.Source source) {
         return enqueue(request, displayName, source, null);
     }
