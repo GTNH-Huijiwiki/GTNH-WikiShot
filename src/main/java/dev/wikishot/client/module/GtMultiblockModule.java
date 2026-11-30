@@ -6,8 +6,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
+import net.minecraft.block.Block;
+import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.I18n;
 
@@ -15,12 +18,15 @@ import cpw.mods.fml.common.FMLCommonHandler;
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
 import dev.wikishot.client.gui.contract.CameraPreset;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ModuleActionResult;
 import dev.wikishot.client.gui.contract.ModuleDescriptor;
 import dev.wikishot.client.gui.contract.RenderModule;
 import dev.wikishot.client.gui.contract.RenderSubjectDescriptor;
 import dev.wikishot.client.gui.contract.RenderSubjectSession;
 import dev.wikishot.client.gui.contract.SubjectCatalog;
+import dev.wikishot.client.gui.contract.SubjectParameter;
+import dev.wikishot.client.gui.contract.SubjectParameterOption;
 import dev.wikishot.client.gui.contract.SubjectParameters;
 
 /**
@@ -47,9 +53,17 @@ public final class GtMultiblockModule implements RenderModule {
     public static final String ID = "gregtech_multiblock";
     /** Built scenes are large; only the few most recently used are kept. */
     private static final int MAX_CACHED_SCENES = 4;
+    /** Which hatch builds a picture export writes. A structure scene is always the build with hatches. */
+    private static final String HATCH_PARAMETER = "hatches";
+    private static final String HATCHES_BOTH = "both";
+    private static final String HATCHES_WITH = "with";
+    private static final String HATCHES_WITHOUT = "without";
+    private static final String NO_HATCH_SUFFIX = "-nohatch";
 
     private final GtMultiblockParameterStore parameters = new GtMultiblockParameterStore();
     private final AtomicLong catalogRevision = new AtomicLong();
+    /** Subjects whose hatch parameter was changed from its default. */
+    private final Map<String, String> hatchModes = new ConcurrentHashMap<>();
     /**
      * Built scenes, keyed by subject and by every parameter that shaped the structure.
      *
@@ -152,8 +166,7 @@ public final class GtMultiblockModule implements RenderModule {
         parameters.ensureMeasured(minecraft.theWorld, entry);
         // The whole snapshot, not just the variant: two coil tiers produce different structures and must not
         // share a cache entry.
-        MultiblockStructureParameters structureParameters = parameters
-            .structureParameters(subjectId, parameterOverrides);
+        MultiblockStructureParameters structureParameters = structureParameters(subjectId, parameterOverrides);
         String cacheKey = subjectId + '@' + structureParameters.cacheKey();
         BlockScene cached;
         synchronized (sceneCache) {
@@ -165,9 +178,17 @@ public final class GtMultiblockModule implements RenderModule {
         try {
             MultiblockConstructionDriver.Result result = MultiblockConstructionDriver
                 .build(minecraft.theWorld, entry, structureParameters);
+            BlockScene withHatches = null;
             synchronized (sceneCache) {
                 sceneCache.put(cacheKey, result.scene);
+                if (!structureParameters.hatches) {
+                    withHatches = sceneCache.get(
+                        subjectId + '@'
+                            + structureParameters.withHatches(true)
+                                .cacheKey());
+                }
             }
+            if (withHatches != null) compareHatchBuilds(subjectId, withHatches, result.scene);
             return open(minecraft, result.scene, entry, structureParameters);
         } catch (MultiblockConstructionDriver.StageFailure failure) {
             WikiShot.LOG.error(
@@ -188,6 +209,87 @@ public final class GtMultiblockModule implements RenderModule {
                     String.valueOf(failure.getMessage())),
                 failure);
         }
+    }
+
+    /**
+     * Reports how the build without hatches differs from the one with them. A position it leaves empty is one that
+     * has no casing to fall back to, which would show as a hole in the picture, so that is a warning.
+     */
+    private static void compareHatchBuilds(String subjectId, BlockScene with, BlockScene without) {
+        int changed = 0;
+        int emptied = 0;
+        for (int y = with.contentMinimumY(); y <= with.contentMaximumY(); y++) {
+            for (int z = with.contentMinimumZ(); z <= with.contentMaximumZ(); z++) {
+                for (int x = with.contentMinimumX(); x <= with.contentMaximumX(); x++) {
+                    Block before = with.block(x, y, z);
+                    if (isEmpty(before)) continue;
+                    Block after = without.containsContent(x, y, z) ? without.block(x, y, z) : null;
+                    if (isEmpty(after)) emptied++;
+                    else if (after != before || without.metadata(x, y, z) != with.metadata(x, y, z)) changed++;
+                }
+            }
+        }
+        if (emptied > 0) {
+            WikiShot.LOG.warn(
+                "Hatch-free build leaves positions empty: module={}, subject={}, changed={}, emptied={}",
+                ID,
+                subjectId,
+                Integer.valueOf(changed),
+                Integer.valueOf(emptied));
+        } else {
+            WikiShot.LOG.info(
+                "Hatch-free build compared: module={}, subject={}, changed={}, emptied=0",
+                ID,
+                subjectId,
+                Integer.valueOf(changed));
+        }
+    }
+
+    private static boolean isEmpty(Block block) {
+        return block == null || block.getMaterial() == Material.air;
+    }
+
+    private String hatchMode(String subjectId, Map<String, String> overrides) {
+        String requested = overrides == null ? null : overrides.get(HATCH_PARAMETER);
+        if (requested == null) requested = hatchModes.get(subjectId);
+        return HATCHES_WITH.equals(requested) || HATCHES_WITHOUT.equals(requested) ? requested : HATCHES_BOTH;
+    }
+
+    /** The structure to build. When both builds are wanted, a preview shows the one with hatches. */
+    private MultiblockStructureParameters structureParameters(String subjectId, Map<String, String> overrides) {
+        return parameters.structureParameters(subjectId, overrides)
+            .withHatches(!HATCHES_WITHOUT.equals(hatchMode(subjectId, overrides)));
+    }
+
+    @Override
+    public List<Map<String, String>> exportVariants(String subjectId, Map<String, String> snapshot,
+        ExportFormat format) {
+        String mode = hatchMode(subjectId, snapshot);
+        List<Map<String, String>> variants = new ArrayList<>();
+        // The 3D scene shows the machine as it is actually built, whatever the picture setting says.
+        if (!format.isImage() || !HATCHES_WITHOUT.equals(mode)) variants.add(withHatchValue(snapshot, HATCHES_WITH));
+        if (format.isImage() && !HATCHES_WITH.equals(mode)) variants.add(withHatchValue(snapshot, HATCHES_WITHOUT));
+        return variants;
+    }
+
+    private static Map<String, String> withHatchValue(Map<String, String> snapshot, String value) {
+        Map<String, String> copy = new LinkedHashMap<>(snapshot);
+        copy.put(HATCH_PARAMETER, value);
+        return copy;
+    }
+
+    private static SubjectParameter hatchParameter() {
+        List<SubjectParameterOption> options = new ArrayList<>();
+        for (String value : new String[] { HATCHES_BOTH, HATCHES_WITH, HATCHES_WITHOUT }) {
+            options.add(
+                new SubjectParameterOption(value, I18n.format("gui.wikishot.multiblock.parameter.hatches." + value)));
+        }
+        return SubjectParameter.enumeration(
+            HATCH_PARAMETER,
+            I18n.format("gui.wikishot.multiblock.parameter.hatches"),
+            I18n.format("gui.wikishot.multiblock.parameter.hatches.tooltip"),
+            options,
+            HATCHES_BOTH);
     }
 
     /**
@@ -234,7 +336,15 @@ public final class GtMultiblockModule implements RenderModule {
 
     @Override
     public SubjectParameters subjectParameters(String subjectId) {
-        return parameters.parameters(subjectId);
+        SubjectParameters measured = parameters.parameters(subjectId);
+        if (!entries().containsKey(subjectId)) return measured;
+        List<SubjectParameter> definitions = new ArrayList<>();
+        definitions.add(hatchParameter());
+        definitions.addAll(measured.definitions);
+        Map<String, String> values = new LinkedHashMap<>();
+        values.put(HATCH_PARAMETER, hatchMode(subjectId, null));
+        values.putAll(measured.values());
+        return new SubjectParameters(subjectId, parameters.revision(), definitions, values);
     }
 
     @Override
@@ -242,7 +352,13 @@ public final class GtMultiblockModule implements RenderModule {
         if (!entries().containsKey(subjectId)) {
             return ModuleActionResult.failure("Unknown multiblock subject: " + subjectId);
         }
-        if (!parameters.apply(subjectId, parameterId, value)) {
+        if (HATCH_PARAMETER.equals(parameterId)) {
+            if (!HATCHES_BOTH.equals(value) && !HATCHES_WITH.equals(value) && !HATCHES_WITHOUT.equals(value)) {
+                return ModuleActionResult.failure(I18n.format("gui.wikishot.multiblock.parameter_rejected", value));
+            }
+            hatchModes.put(subjectId, value);
+            parameters.touch(subjectId);
+        } else if (!parameters.apply(subjectId, parameterId, value)) {
             return ModuleActionResult.failure(I18n.format("gui.wikishot.multiblock.parameter_rejected", value));
         }
         return ModuleActionResult
@@ -251,10 +367,13 @@ public final class GtMultiblockModule implements RenderModule {
 
     @Override
     public ModuleActionResult resetSubjectParameters(String subjectId) {
-        if (!parameters.hasParameters(subjectId)) {
+        if (!entries().containsKey(subjectId)) {
             return ModuleActionResult.failure(I18n.format("gui.wikishot.multiblock.parameter_none"));
         }
-        if (!parameters.reset(subjectId)) {
+        boolean hatchesReset = hatchModes.remove(subjectId) != null;
+        boolean measuredReset = parameters.reset(subjectId);
+        if (hatchesReset && !measuredReset) parameters.touch(subjectId);
+        if (!hatchesReset && !measuredReset) {
             return ModuleActionResult.success(I18n.format("gui.wikishot.multiblock.parameter_already_default"), false);
         }
         return ModuleActionResult.success(I18n.format("gui.wikishot.multiblock.parameter_reset"), true);
@@ -278,10 +397,10 @@ public final class GtMultiblockModule implements RenderModule {
     public String exportFileStem(String subjectId, Map<String, String> parameterOverrides) {
         GtMultiblockEntry entry = entries().get(subjectId);
         if (entry == null) return subjectId;
-        if (!parameters.hasParameters(subjectId)) return entry.subjectId;
-        return entry.subjectId + "-"
-            + parameters.structureParameters(subjectId, parameterOverrides)
-                .exportSummary();
+        MultiblockStructureParameters structure = structureParameters(subjectId, parameterOverrides);
+        String stem = parameters.hasParameters(subjectId) ? entry.subjectId + "-" + structure.exportSummary()
+            : entry.subjectId;
+        return structure.hatches ? stem : stem + NO_HATCH_SUFFIX;
     }
 
     @Override

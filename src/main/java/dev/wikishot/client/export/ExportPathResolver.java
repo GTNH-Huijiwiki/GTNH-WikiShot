@@ -13,11 +13,6 @@ public final class ExportPathResolver {
 
     private ExportPathResolver() {}
 
-    public static File allocatePng(File minecraftDirectory, String moduleId, String fileStem, Date date)
-        throws IOException {
-        return allocate(minecraftDirectory, moduleId, fileStem, "png", date);
-    }
-
     public static File allocate(File minecraftDirectory, String moduleId, String fileStem, String extension, Date date)
         throws IOException {
         if (minecraftDirectory == null || date == null) {

@@ -37,6 +37,7 @@ final class GuiPreferencesStore {
     private final Map<String, List<String>> recentSubjects = new HashMap<>();
     private String lastModuleId = "";
     private boolean debugOpen;
+    private String imageFormat = "";
 
     GuiPreferencesStore(File minecraftDirectory) {
         file = new File(new File(minecraftDirectory, "config/wikishot"), "gui-preferences.json");
@@ -59,6 +60,15 @@ final class GuiPreferencesStore {
 
     boolean debugOpen() {
         return debugOpen;
+    }
+
+    /** The extension of the picture format chosen last; empty before one was chosen. */
+    String imageFormat() {
+        return imageFormat;
+    }
+
+    void setImageFormat(String value) {
+        imageFormat = value == null ? "" : value;
     }
 
     void observe(String moduleId, String subjectId) {
@@ -89,6 +99,7 @@ final class GuiPreferencesStore {
         root.addProperty("schemaVersion", SCHEMA_VERSION);
         root.addProperty("lastModuleId", lastModuleId);
         root.addProperty("debugOpen", debugOpen);
+        root.addProperty("imageFormat", imageFormat);
         JsonObject selected = new JsonObject();
         for (Map.Entry<String, String> entry : selectedSubjects.entrySet()) {
             selected.addProperty(entry.getKey(), entry.getValue());
@@ -129,6 +140,7 @@ final class GuiPreferencesStore {
             lastModuleId = optionalString(root, "lastModuleId");
             debugOpen = root.has("debugOpen") && root.get("debugOpen")
                 .getAsBoolean();
+            imageFormat = optionalString(root, "imageFormat");
             JsonObject selected = root.getAsJsonObject("selectedSubjects");
             if (selected != null) {
                 for (Map.Entry<String, JsonElement> entry : selected.entrySet()) {
@@ -148,6 +160,7 @@ final class GuiPreferencesStore {
         } catch (Exception failure) {
             lastModuleId = "";
             debugOpen = false;
+            imageFormat = "";
             selectedSubjects.clear();
             recentSubjects.clear();
             WikiShot.LOG.warn("Cannot load WikiShot GUI preferences; using safe defaults: {}", file, failure);

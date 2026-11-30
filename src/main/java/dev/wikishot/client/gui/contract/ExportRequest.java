@@ -1,7 +1,9 @@
 package dev.wikishot.client.gui.contract;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /** Immutable export snapshot; it intentionally has no preview quality limits. */
@@ -61,5 +63,15 @@ public final class ExportRequest {
 
     public ExportRequest withFileSuffix(String suffix) {
         return new ExportRequest(this, suffix);
+    }
+
+    /** The requests that actually write files, in order; see {@link RenderModule#exportVariants}. */
+    public List<ExportRequest> variants(RenderModule module) {
+        List<ExportRequest> requests = new ArrayList<>();
+        for (Map<String, String> parameters : module.exportVariants(subjectId, subjectParameters, format)) {
+            requests.add(
+                new ExportRequest(moduleId, subjectId, camera, output, parameters, format).withFileSuffix(fileSuffix));
+        }
+        return requests;
     }
 }

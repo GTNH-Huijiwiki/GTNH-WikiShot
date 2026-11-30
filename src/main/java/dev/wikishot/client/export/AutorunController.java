@@ -6,9 +6,7 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.WorldSettings;
@@ -145,12 +143,7 @@ public final class AutorunController {
 
     private static void enqueue(BatchExportController queue, AutorunJob.Entry entry) {
         RenderModule module = requireModule(entry.module());
-        List<ExportFormat> formats = new ArrayList<>();
-        String format = entry.format()
-            .toLowerCase(Locale.ROOT);
-        if ("png".equals(format) || "both".equals(format)) formats.add(ExportFormat.PNG);
-        if ("json".equals(format) || "both".equals(format)) formats.add(ExportFormat.LIGHTNING_SCENE);
-        if (formats.isEmpty()) throw new IllegalArgumentException("Unknown export format: " + entry.format());
+        List<ExportFormat> formats = BatchSubjectSelection.formats(module, entry.format());
         List<RenderSubjectDescriptor> subjects = BatchSubjectSelection
             .select(module.snapshotSubjects().entries, entry.selection());
         if (subjects.isEmpty()) throw new IllegalArgumentException("Selection matched no subjects");
@@ -166,7 +159,9 @@ public final class AutorunController {
                     module.subjectParameters(subject.id)
                         .values(),
                     each).withFileSuffix(entry.suffix());
-                queue.enqueue(request, subject.displayName(), BatchExportJob.Source.COMMAND);
+                for (ExportRequest variant : request.variants(module)) {
+                    queue.enqueue(variant, subject.displayName(), BatchExportJob.Source.COMMAND);
+                }
             }
         }
     }

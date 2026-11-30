@@ -310,6 +310,16 @@ final class GtMultiblockParameterStore {
         return new SubjectParameters(subjectId, parameterRevision.get(), definitions, current);
     }
 
+    /** Changes whenever any subject's parameters do. */
+    long revision() {
+        return parameterRevision.get();
+    }
+
+    /** For a parameter the module keeps itself: advances the same revisions a stored value would. */
+    void touch(String subjectId) {
+        invalidate(subjectId);
+    }
+
     /** The parameter snapshot a build should use; always legal for whatever has been measured. */
     MultiblockStructureParameters structureParameters(String subjectId) {
         return structureParameters(subjectId, null);

@@ -418,6 +418,14 @@ final class GtMultiblockAccess {
             return neiCreativeItemSource != null && neiHatchChannel != null;
         }
 
+        /** Takes GregTech's hatch request off a trigger, whoever put it there. */
+        void removeHatchChannel(ItemStack trigger) throws ReflectiveOperationException {
+            if (neiHatchChannel == null) {
+                throw new ReflectiveOperationException("GregTech's hatch channel was not resolved");
+            }
+            unsetChannelData(trigger, neiHatchChannel);
+        }
+
         /** Mirrors GTGuiMultiblockHandler.placeMultiblock before it invokes survivalConstruct. */
         void applyNeiPreviewDefaults(ItemStack trigger) throws ReflectiveOperationException {
             setChannelData(trigger, neiHatchChannel, 1);
@@ -544,6 +552,25 @@ final class GtMultiblockAccess {
     }
 
     /** Unwraps the real cause of a reflective call so callers log what the mod threw, not the wrapper. */
+    /** The class name of the hatch or bus a placed GregTech TileEntity holds, or {@code null} when it holds none. */
+    static String hatchKind(net.minecraft.tileentity.TileEntity tileEntity) {
+        Resolved access = resolved();
+        if (access == null || !access.gregTechTileEntityType.isInstance(tileEntity)) return null;
+        try {
+            Object machine = access.metaTileEntityOf(tileEntity);
+            if (machine == null) return null;
+            for (Class<?> type = machine.getClass(); type != null; type = type.getSuperclass()) {
+                if ("gregtech.api.metatileentity.implementations.MTEHatch".equals(type.getName())) {
+                    return machine.getClass()
+                        .getSimpleName();
+                }
+            }
+            return null;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
+            return null;
+        }
+    }
+
     static Throwable unwrap(Throwable failure) {
         return failure instanceof InvocationTargetException && failure.getCause() != null ? failure.getCause()
             : failure;

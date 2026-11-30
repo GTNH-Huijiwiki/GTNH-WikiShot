@@ -46,6 +46,16 @@ public interface RenderModule {
         return false;
     }
 
+    /**
+     * The parameter snapshots one export of a subject stands for, each of which writes its own file. A module whose
+     * subjects come in several builds that a page shows side by side answers with one snapshot per build; every
+     * other module answers with the snapshot it was given.
+     */
+    default List<Map<String, String>> exportVariants(String subjectId, Map<String, String> parameters,
+        ExportFormat format) {
+        return Collections.singletonList(parameters);
+    }
+
     CameraInteractionState defaultCamera();
 
     /** Built-in presets are immutable and must use {@link CameraPreset.Source#BUILT_IN}. */

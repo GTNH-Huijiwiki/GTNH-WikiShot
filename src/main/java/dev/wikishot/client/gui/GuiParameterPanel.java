@@ -17,6 +17,7 @@ import dev.wikishot.client.gui.contract.BackgroundColorPreset;
 import dev.wikishot.client.gui.contract.BackgroundSettings;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
 import dev.wikishot.client.gui.contract.CameraPreset;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.OutputSettings;
 import dev.wikishot.client.gui.contract.RenderModule;
 import dev.wikishot.client.render.CameraState;
@@ -31,6 +32,10 @@ final class GuiParameterPanel {
     static final int BUTTON_DELETE_PRESET = 104;
     static final int BUTTON_SIZE = 105;
     static final int BUTTON_EXPORT_STRUCTURE = 106;
+    static final int BUTTON_IMAGE_FORMAT = 130;
+    private static final int FORMAT_BUTTON_WIDTH = 44;
+    /** Just past the reset button on the camera row. */
+    private static final int FORMAT_LEFT_OFFSET = 275;
     static final int BUTTON_EXPORT = 107;
     static final int BUTTON_PRESET = 108;
     static final int BUTTON_BACKGROUND = 109;
@@ -75,6 +80,8 @@ final class GuiParameterPanel {
     private final GuiButton exportButton;
     /** Only offered by modules whose subjects are block structures; see RenderModule.supportsStructureExport. */
     private final GuiButton structureButton;
+    private final GuiButton formatButton;
+    private ExportFormat imageFormat = ExportFormat.PNG;
     private final GuiButton[] quickViewButtons = new GuiButton[QUICK_VIEW_LABELS.length];
     private RenderModule module;
     private CameraInteractionState camera = CameraInteractionState.orthographic(-35.0F, 15.0F);
@@ -132,7 +139,7 @@ final class GuiParameterPanel {
             20,
             I18n.format("gui.wikishot.preset_delete"));
         sizeButton = new GuiButton(BUTTON_SIZE, 0, 0, 62, 20, "");
-        exportButton = new GuiButton(BUTTON_EXPORT, 0, 0, 80, 20, I18n.format("gui.wikishot.export_png"));
+        exportButton = new GuiButton(BUTTON_EXPORT, 0, 0, 80, 20, I18n.format("gui.wikishot.export_image", "PNG"));
         structureButton = new GuiButton(
             BUTTON_EXPORT_STRUCTURE,
             0,
@@ -140,6 +147,7 @@ final class GuiParameterPanel {
             80,
             20,
             I18n.format("gui.wikishot.export_structure"));
+        formatButton = new GuiButton(BUTTON_IMAGE_FORMAT, 0, 0, FORMAT_BUTTON_WIDTH, 20, "");
         for (int index = 0; index < quickViewButtons.length; index++) {
             quickViewButtons[index] = new GuiButton(
                 BUTTON_QUICK_VIEW_FIRST + index,
@@ -176,6 +184,9 @@ final class GuiParameterPanel {
         autoFitButton.yPosition = row1;
         resetButton.xPosition = left + 222;
         resetButton.yPosition = row1;
+        // The room left at the end of the camera row, which is the nearest free space to the export button.
+        formatButton.xPosition = Math.max(left + FORMAT_LEFT_OFFSET, right - formatButton.width);
+        formatButton.yPosition = row1;
 
         int row2 = top + 78;
         presetDropdown.xPosition = left;
@@ -226,6 +237,7 @@ final class GuiParameterPanel {
         buttons.add(sizeButton);
         buttons.add(exportButton);
         buttons.add(structureButton);
+        buttons.add(formatButton);
         // Draw the dropdowns last so their expanded rows stay above the other controls.
         buttons.add(presetDropdown);
         buttons.add(backgroundDropdown);
@@ -240,6 +252,7 @@ final class GuiParameterPanel {
         deletePresetButton.visible = visible;
         sizeButton.visible = visible;
         exportButton.visible = visible;
+        formatButton.visible = visible;
         structureButton.visible = visible && supportsStructureExport();
         presetDropdown.visible = visible;
         backgroundDropdown.visible = visible;
@@ -279,6 +292,8 @@ final class GuiParameterPanel {
         deletePresetButton.enabled = editable;
         exportButton.enabled = module != null;
         structureButton.enabled = module != null;
+        formatButton.displayString = imageFormat == ExportFormat.WEBP ? "WebP" : "PNG";
+        exportButton.displayString = I18n.format("gui.wikishot.export_image", formatButton.displayString);
         sizeButton.displayString = output.width == output.height ? output.width + "²"
             : I18n.format("gui.wikishot.custom");
         if (!status.isEmpty()) {
@@ -356,6 +371,8 @@ final class GuiParameterPanel {
                     enqueueRequested = true;
                 } else exportRequested = true;
             }
+            case BUTTON_IMAGE_FORMAT -> imageFormat = imageFormat == ExportFormat.PNG ? ExportFormat.WEBP
+                : ExportFormat.PNG;
             case BUTTON_EXPORT_STRUCTURE -> {
                 if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
                     structureEnqueueRequested = true;
@@ -631,6 +648,15 @@ final class GuiParameterPanel {
         boolean requested = structureEnqueueRequested;
         structureEnqueueRequested = false;
         return requested;
+    }
+
+    /** What the picture export, queue and filtered batch actions write. */
+    ExportFormat imageFormat() {
+        return imageFormat;
+    }
+
+    void setImageFormat(ExportFormat value) {
+        imageFormat = value != null && value.isImage() ? value : ExportFormat.PNG;
     }
 
     private boolean supportsStructureExport() {

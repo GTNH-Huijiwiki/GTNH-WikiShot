@@ -1,8 +1,10 @@
 package dev.wikishot.client.export;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import dev.wikishot.client.gui.contract.CameraInteractionState;
 import dev.wikishot.client.gui.contract.ExportFormat;
@@ -47,6 +49,7 @@ public final class BatchDumpService {
         List<BatchExportJob> existing = queue.snapshot();
         List<RenderSubjectDescriptor> additions = new ArrayList<>();
         List<ExportRequest> requests = new ArrayList<>();
+        Set<String> seenSubjects = new HashSet<>();
         int matched = 0;
         int duplicates = 0;
         for (RenderSubjectDescriptor subject : subjects) {
@@ -60,11 +63,17 @@ public final class BatchDumpService {
                 output,
                 subjectParameters,
                 format);
-            if (contains(existing, request) || containsSubject(additions, subject.id)) {
+            if (!seenSubjects.add(subject.id)) {
                 duplicates++;
-            } else {
-                additions.add(subject);
-                requests.add(request);
+                continue;
+            }
+            for (ExportRequest variant : request.variants(module)) {
+                if (contains(existing, variant)) {
+                    duplicates++;
+                } else {
+                    additions.add(subject);
+                    requests.add(variant);
+                }
             }
         }
         if (matched == 0) throw new IllegalArgumentException("Batch dump matched no subjects");
@@ -82,13 +91,6 @@ public final class BatchDumpService {
     private static boolean contains(List<BatchExportJob> jobs, ExportRequest request) {
         for (BatchExportJob job : jobs) {
             if (sameRequest(job.request, request)) return true;
-        }
-        return false;
-    }
-
-    private static boolean containsSubject(List<RenderSubjectDescriptor> subjects, String subjectId) {
-        for (RenderSubjectDescriptor subject : subjects) {
-            if (subject.id.equals(subjectId)) return true;
         }
         return false;
     }

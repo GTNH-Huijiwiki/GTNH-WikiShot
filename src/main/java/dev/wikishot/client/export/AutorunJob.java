@@ -21,7 +21,7 @@ import com.google.gson.Gson;
  *   "quit": true,
  *   "catalogs": ["gregtech_multiblock"],
  *   "exports": [
- *     { "module": "other_multiblock", "format": "both", "select": ["mod", "AWWayofTime"] },
+ *     { "module": "other_multiblock", "format": "webp+json", "select": ["mod", "AWWayofTime"] },
  *     { "module": "other_multiblock", "format": "png", "select": ["search", "altar"],
  *       "azimuth": 0, "elevation": 85, "size": 2048, "suffix": "-top" }
  *   ]

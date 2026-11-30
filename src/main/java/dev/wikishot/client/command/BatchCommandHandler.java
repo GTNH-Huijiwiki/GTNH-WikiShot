@@ -155,7 +155,9 @@ final class BatchCommandHandler {
                 + " duplicate requests skipped). Run /wiki batch run to export.");
     }
 
-    private static final String EXPORT_USAGE = "Usage: /wiki batch export <moduleId> <png|json|both> "
+    private static final String EXPORT_USAGE = "Usage: /wiki batch export <moduleId> <"
+        + BatchSubjectSelection.FORMAT_WORDS
+        + "> "
         + "<all|mod <modId>|id <subjectId...>|search <query...>>";
 
     /**
@@ -174,7 +176,7 @@ final class BatchCommandHandler {
             }
             throw new IllegalArgumentException("Unknown module '" + arguments[1] + "'; modules: " + known);
         }
-        List<ExportFormat> formats = parseFormats(module, arguments[2]);
+        List<ExportFormat> formats = BatchSubjectSelection.formats(module, arguments[2]);
         List<RenderSubjectDescriptor> matches = BatchSubjectSelection
             .select(module.snapshotSubjects().entries, Arrays.copyOfRange(arguments, 3, arguments.length));
         if (matches.isEmpty()) throw new IllegalArgumentException("Batch export matched no subjects");
@@ -194,24 +196,6 @@ final class BatchCommandHandler {
                 + " jobs for "
                 + matches.size()
                 + " subjects. Run /wiki batch run to export.");
-    }
-
-    private static List<ExportFormat> parseFormats(RenderModule module, String requested) {
-        List<ExportFormat> formats = new ArrayList<>();
-        switch (requested.toLowerCase(java.util.Locale.ROOT)) {
-            case "png" -> formats.add(ExportFormat.PNG);
-            case "json" -> formats.add(ExportFormat.LIGHTNING_SCENE);
-            case "both" -> {
-                formats.add(ExportFormat.PNG);
-                formats.add(ExportFormat.LIGHTNING_SCENE);
-            }
-            default -> throw new IllegalArgumentException(EXPORT_USAGE);
-        }
-        if (formats.contains(ExportFormat.LIGHTNING_SCENE) && !module.supportsStructureExport()) {
-            throw new IllegalArgumentException(
-                "Module '" + module.descriptor().id + "' has no block structures to write as JSON");
-        }
-        return formats;
     }
 
     private static void list(ICommandSender sender, BatchExportController queue, String[] arguments) {

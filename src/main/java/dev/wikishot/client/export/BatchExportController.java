@@ -11,7 +11,6 @@ import net.minecraft.util.ChatComponentText;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import dev.wikishot.WikiShot;
-import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.RenderModule;
 import dev.wikishot.client.gui.contract.RenderModuleRegistry;
@@ -22,7 +21,8 @@ import dev.wikishot.client.module.WikiShotModules;
 public final class BatchExportController {
 
     public static final BatchExportController INSTANCE = new BatchExportController();
-    public static final int MAX_JOBS = 512;
+    /** Room for a picture of every registered GregTech multiblock in both of its hatch builds, and its scene. */
+    public static final int MAX_JOBS = 2048;
 
     private final List<BatchExportJob> jobs = new ArrayList<>();
     private final ExportService exportService = new ExportService(Minecraft.getMinecraft());
@@ -190,8 +190,8 @@ public final class BatchExportController {
         }
         job.complete(result);
         // The dump index lists pictures; a structure scene is not one of its rows.
-        if (job.state() == BatchExportJob.State.SUCCEEDED && job.dumpIndexEntry
-            && job.request.format == ExportFormat.PNG) writeDumpIndex(job);
+        if (job.state() == BatchExportJob.State.SUCCEEDED && job.dumpIndexEntry && job.request.format.isImage())
+            writeDumpIndex(job);
         WikiShot.LOG.info(
             "Batch job finished: batch={}, job={}, state={}, remaining={}, message={}",
             activeBatchId,

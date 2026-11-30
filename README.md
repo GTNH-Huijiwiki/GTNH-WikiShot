@@ -77,15 +77,27 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 
 运行特效只对**已验证过的机器**开放，其余机器不显示这个参数。
 
+另有一个每台机器都有的 **仓室** 参数，决定导出哪几张图：
+
+- **两张**（默认）：一张带仓室（与 NEI 预览一致），一张无仓室（仓室位换成该处本来可放的机械方块，
+  文件名带 `-nohatch`）。预览显示带仓室版；
+- **带仓室** / **无仓室**：只导出那一张。
+
+只能放仓室的位置（例如工业高炉顶部的消声仓）两张图里都保留。无仓室版就是不向 StructureLib
+请求仓室（不带 `gt_hatch` 信道）时搭出的结构；日志里的 `Structure hatches` 行记录各版本实际放了哪些仓室，
+如果无仓室版出现空缺，会另记一条 `Hatch-free build leaves positions empty` 警告。
+3D 场景总是带仓室版，与这个参数无关。
+
 ---
 
 ## 结构 3D 导出（Lightning 场景）
 
-选区截图、GT 多方块、其他多方块三个模块除了 PNG，还能把同一个结构导出为 **3D 场景 JSON**，
+选区截图、GT 多方块、其他多方块三个模块除了图片，还能把同一个结构导出为 **3D 场景 JSON**，
 也就是维基 `{{渲染器}}` 读取的结构数据。点参数区的 **导出 JSON**（Shift+点击加入队列）。
 
 场景由 [Lightning](https://github.com/Windorain/Lightning) 生成：WikiShot 把预览用的隔离世界交给它，
-扫描和几何捕获都是 Lightning 自己的实现，WikiShot 不另写一套格式。因此需要在 `mods/` 里放一个支持
+扫描和几何捕获都是 Lightning 自己的实现。WikiShot 只在最后把它的单结构文档改装成查看器的单帧格式
+（`format_version` 2.0，方块与贴图数据原样搬进去），原因见下面的“封面与初始视角”。因此需要在 `mods/` 里放一个支持
 `MeshCaptureService.finalizeStructureJson(JsonObject, World)` 的 Lightning 构建；没有时只有 JSON 导出不可用。
 这个入口目前在 [Windorain/Lightning#1](https://github.com/Windorain/Lightning/pull/1)，官方发布版还没有，
 需要从该 PR 的分支构建（`web/` 下先 `corepack pnpm install`，再在 `mod/gtnh` 下 `gradlew assemble`）。
@@ -96,21 +108,36 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 
 实体类模块导出的是生物而不是方块结构，不支持 3D 场景。
 
+### 封面与初始视角
+
+每次导出 3D 场景，旁边会同时写出一张 `Structures-<场景文件名>.cover.png`（1200×900，透明背景）。
+这是维基 `{{渲染器}}` 在读者点击加载之前显示的图：模板默认就去取
+`File:Structures-<结构名称>.cover.png`。场景里同时写入初始机位 `embed_initial_view`，
+让加载后的第一个画面与封面是同一个机位。两者都取自导出时的相机，构图和在 WikiShot 里看到的角度一致。
+查看器只在单帧格式里读这个机位（读单结构文档时它自己拼元数据，会丢掉），所以场景用单帧格式写出。
+
+上传时结构名称与封面文件名要对应：场景传到 `Data:Structures/<名称>.json`，封面传为
+`File:Structures-<名称>.cover.png`。改名时两个一起改。封面固定是 PNG（查看器只认这个扩展名），
+不受图片格式选项影响。`{{渲染器}}` 的框默认是 4:3；改成别的宽高比时封面会被裁切或缩放，
+与加载后的画面不再严丝合缝。
+
 3D 场景与截图的已知差别：
 
 - 直接调用 OpenGL 绘制的渲染器（例如 SGCraft 星门）录不到几何：整个结构都录不到时导出报失败，
   部分录不到时这些格子是占位方块；
 - 灵气节点是一张固定朝向的面片，不会跟着查看器的视角转动；
 - 神秘时代等多方块里本身不绘制、由别的格子代画的部件格，在场景里记为空气（日志里的 `invisibleParts`）；
-- 场景打开时是查看器的默认视角，与导出 PNG 时用的相机无关；
+- 封面是 WikiShot 渲染的，查看器的光照与它不完全一样，点开时明暗会有变化；
 - 大结构较慢，两千多格的机器需要一到两分钟，期间游戏画面停住。
 
 ## 批量与无人值守导出
 
 ```text
-/wiki batch export <模块ID> <png|json|both> <all | mod <模组ID> | id <对象ID...> | search <关键词...>>
+/wiki batch export <模块ID> <png|webp|json|png+json|webp+json> <all | mod <模组ID> | id <对象ID...> | search <关键词...>>
 /wiki batch run
 ```
+
+`both` 是 `png+json` 的简写。GT 多方块的图片格式按上面的仓室参数展开，默认每台两张。
 
 无人值守时给游戏加 JVM 参数 `-Dwikishot.autorun=<任务文件绝对路径>`。游戏到达主菜单后会打开
 （没有则创建一个超平坦创造模式的）指定存档，按任务文件排队导出，结果写入常规的批次报告：
@@ -121,7 +148,7 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
   "quit": true,
   "catalogs": ["gregtech_multiblock", "other_multiblock"],
   "exports": [
-    { "module": "other_multiblock", "format": "both", "select": ["mod", "AWWayofTime"] },
+    { "module": "other_multiblock", "format": "webp+json", "select": ["mod", "AWWayofTime"] },
     { "module": "other_multiblock", "format": "png", "select": ["search", "altar"],
       "azimuth": 0, "elevation": 85, "size": 2048, "suffix": "-top" }
   ]
@@ -129,7 +156,7 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 ```
 
 `catalogs` 把模块的对象清单（含 ID）写到 `<游戏目录>/wikishot/catalogs/`。
-队列上限 512 个任务；超出的条目会被拒绝并记日志。
+队列上限 2048 个任务；超出的条目会被拒绝并记日志。
 
 ## 最短上手流程
 
@@ -146,9 +173,17 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 ## 导出位置
 
 ```text
-<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<对象名>[-N].png
+<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<对象名>[-N].png    （或 .webp）
 <游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<对象名>[-N].json   （3D 场景）
+<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/Structures-<对象名>[-N].cover.png   （场景封面）
 ```
+
+## 图片格式
+
+输出区上方的 **PNG / WebP** 按钮选择图片格式，导出、加入队列和“加入筛选结果”都按它来，选择会记住。
+WebP 是**无损**的：写出后逐像素读回比对，和 PNG 画面完全相同，只是文件更小。
+编码用 [webp-imageio](https://github.com/usefulness/webp-imageio)（与 GTNH-Dumper 相同，已打进本模组 jar），
+它需要 Java 11 以上的游戏；Java 8 上 WebP 导出会报错，PNG 不受影响。
 
 按本地日期分目录，同名文件依次加 `-2`、`-3`，**绝不覆盖**已有文件。
 
@@ -164,7 +199,7 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 | 背景按钮 | 透明 / 黑 / 白 / 自定义；左侧输入六位十六进制色号回车即可保存 |
 | 相机预设 | 存 / 改 / 删自定义预设，保存在 `config/wikishot/camera-presets.json` |
 | `Debug` | 只读调试抽屉：注册 ID、实现类、Renderer、解析后相机、预览耗时、渲染统计 |
-| Shift + 点 `Export PNG` | 冻结当前参数加入批量队列，而不是立即导出 |
+| Shift + 点 `导出 PNG` / `导出 WebP` | 冻结当前参数加入批量队列，而不是立即导出 |
 
 ---
 

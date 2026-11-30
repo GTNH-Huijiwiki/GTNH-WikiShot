@@ -95,11 +95,16 @@ public final class LightningSceneExporter {
         return report;
     }
 
-    /** Writes the captured scene in the envelope form the Wiki's {@code Data:Structures} pages hold. */
-    public static void write(Report report, File output) throws Exception {
+    /**
+     * Writes the captured scene in the envelope form the Wiki's {@code Data:Structures} pages hold.
+     *
+     * @param initialView the camera the viewer opens with, from {@link ViewerCamera}
+     */
+    public static void write(Report report, JsonObject initialView, File output) throws Exception {
         LightningBridge bridge = LightningBridge.resolve();
         if (bridge == null) throw new IllegalStateException(LightningBridge.unavailableReason());
         JsonObject envelope = bridge.envelope(report.document);
+        FrameDocument.apply(envelope, initialView);
         File temporary = new File(output.getParentFile(), output.getName() + ".tmp");
         try (
             Writer writer = new OutputStreamWriter(Files.newOutputStream(temporary.toPath()), StandardCharsets.UTF_8)) {

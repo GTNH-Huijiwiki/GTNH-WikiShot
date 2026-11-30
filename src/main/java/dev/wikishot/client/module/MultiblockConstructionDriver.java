@@ -345,10 +345,11 @@ final class MultiblockConstructionDriver {
         try {
             controller = placeController(world, entry, access);
             ItemStack trigger = applyParameters(access, parameters);
-            if (survival) applyProtocolDefaults(access, entry, trigger);
+            if (!parameters.hatches) removeHatchRequest(access, trigger);
+            else if (survival) applyProtocolDefaults(access, entry, trigger);
             previewHook(access, controller, trigger, true);
             if (survival) {
-                iterations = runSurvival(access, controller, trigger, world, journal);
+                iterations = runSurvival(access, controller, trigger, world, journal, !parameters.hatches);
                 afterConstruct = world.placedBlocks()
                     .size();
             } else {
@@ -402,11 +403,27 @@ final class MultiblockConstructionDriver {
         }
     }
 
+    /**
+     * Hatch elements refuse to place anything unless the trigger asks for hatches, which leaves the position to the
+     * next element in line, normally the casing. A measured channel may have put the request on the trigger, so it is
+     * taken off rather than merely not added.
+     */
+    private static void removeHatchRequest(GtMultiblockAccess.Resolved access, ItemStack trigger) {
+        try {
+            access.removeHatchChannel(trigger);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            throw new StageFailure(
+                STAGE_APPLY_PARAMETERS,
+                "Could not build the structure without hatches",
+                GtMultiblockAccess.unwrap(failure));
+        }
+    }
+
     /** Runs the same single construction protocol used for the final preview, for parameter and feature probes. */
     private static void runPreferredProtocol(GtMultiblockAccess.Resolved access, GtMultiblockEntry entry,
         Object controller, ItemStack trigger, MultiblockPreviewWorld world, WorldMutationJournal journal) {
         if (usesNeiSurvivalProtocol(access, entry)) {
-            runSurvival(access, controller, trigger, world, journal);
+            runSurvival(access, controller, trigger, world, journal, false);
         } else {
             runConstruct(access, controller, trigger);
         }
@@ -571,6 +588,27 @@ final class MultiblockConstructionDriver {
         } catch (RuntimeException | LinkageError unloggable) {
             // A diagnostic must never be the reason a structure fails to build.
         }
+    }
+
+    /** Says which hatches the built structure holds, the one thing the two hatch builds are meant to differ in. */
+    private static void logHatches(GtMultiblockEntry entry, MultiblockPreviewWorld world,
+        MultiblockStructureParameters parameters) {
+        Map<String, Integer> kinds = new java.util.TreeMap<>();
+        int count = 0;
+        for (TileEntity tileEntity : world.placedTileEntities()
+            .values()) {
+            String kind = GtMultiblockAccess.hatchKind(tileEntity);
+            if (kind == null) continue;
+            kinds.merge(kind, Integer.valueOf(1), Integer::sum);
+            count++;
+        }
+        WikiShot.LOG.info(
+            "Structure hatches: module={}, subject={}, requested={}, placed={}, kinds={}",
+            GtMultiblockModule.ID,
+            entry.subjectId,
+            Boolean.valueOf(parameters != null && parameters.hatches),
+            Integer.valueOf(count),
+            kinds);
     }
 
     private static String blockName(Block block) {
@@ -795,8 +833,13 @@ final class MultiblockConstructionDriver {
         }
     }
 
+    /**
+     * @param hatchesOnlyWhereRequired build without hatches, giving in one position at a time: some positions take a
+     *                                 hatch and nothing else, and StructureLib stops at the first one it cannot fill,
+     *                                 leaving everything after it unbuilt
+     */
     private static int runSurvival(GtMultiblockAccess.Resolved access, Object controller, ItemStack trigger,
-        MultiblockPreviewWorld world, WorldMutationJournal journal) {
+        MultiblockPreviewWorld world, WorldMutationJournal journal, boolean hatchesOnlyWhereRequired) {
         if (world.previewActor() == null) {
             throw new StageFailure(STAGE_CONSTRUCT, "No build actor is available for a survival build", null);
         }
@@ -816,6 +859,7 @@ final class MultiblockConstructionDriver {
         long deadline = System.nanoTime() + MAX_SURVIVAL_LOOP_MILLIS * 1_000_000L;
         journal.consumeChanged();
         int iterations = 0;
+        int required = 0;
         while (iterations < MAX_SURVIVAL_ITERATIONS) {
             iterations++;
             try {
@@ -823,7 +867,19 @@ final class MultiblockConstructionDriver {
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 throw new StageFailure(STAGE_CONSTRUCT, "survivalConstruct failed", GtMultiblockAccess.unwrap(failure));
             }
-            if (!journal.consumeChanged()) {
+            boolean changed = journal.consumeChanged();
+            if (!changed && hatchesOnlyWhereRequired
+                && placeRequiredHatch(access, controller, trigger, environment, journal)) {
+                required++;
+                changed = true;
+            }
+            if (!changed) {
+                if (required > 0) {
+                    WikiShot.LOG.info(
+                        "Structure positions that only take a hatch: module={}, subject=<survival>, filled={}",
+                        GtMultiblockModule.ID,
+                        Integer.valueOf(required));
+                }
                 if (!diagnostics.isEmpty()) {
                     WikiShot.LOG.info(
                         "Structure build diagnostics: module={}, subject=<survival>, stage={}, {}",
@@ -844,6 +900,30 @@ final class MultiblockConstructionDriver {
             STAGE_CONSTRUCT,
             "Survival build did not settle within " + MAX_SURVIVAL_ITERATIONS + " iterations",
             null);
+    }
+
+    /**
+     * Called when a build without hatches has stopped. Everything before the position it stopped at is in place, so
+     * asking for hatches with a budget of one element fills that position and no other.
+     *
+     * @return whether anything was placed; if not, the structure is as complete as it is going to get
+     */
+    private static boolean placeRequiredHatch(GtMultiblockAccess.Resolved access, Object controller, ItemStack trigger,
+        Object environment, WorldMutationJournal journal) {
+        try {
+            access.applyNeiPreviewDefaults(trigger);
+            try {
+                access.survivalConstruct(controller, trigger, 1, environment);
+            } finally {
+                access.removeHatchChannel(trigger);
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            throw new StageFailure(
+                STAGE_CONSTRUCT,
+                "Could not fill a position that only takes a hatch",
+                GtMultiblockAccess.unwrap(failure));
+        }
+        return journal.consumeChanged();
     }
 
     private static void runConstruct(GtMultiblockAccess.Resolved access, Object controller, ItemStack trigger) {
@@ -1016,6 +1096,7 @@ final class MultiblockConstructionDriver {
                 "Structure needed more than " + MAX_TILE_ENTITIES + " TileEntities",
                 null);
         }
+        logHatches(entry, world, parameters);
         Map<BlockPosition, NBTTagCompound> frozen = new LinkedHashMap<>();
         int failures = 0;
         for (Map.Entry<BlockPosition, TileEntity> tile : world.placedTileEntities()
