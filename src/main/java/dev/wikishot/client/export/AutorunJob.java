@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import com.google.gson.Gson;
 
@@ -22,6 +23,8 @@ import com.google.gson.Gson;
  *   "catalogs": ["gregtech_multiblock"],
  *   "exports": [
  *     { "module": "other_multiblock", "format": "webp+json", "select": ["mod", "AWWayofTime"] },
+ *     { "module": "gregtech_multiblock", "format": "webp", "select": ["id", "multimachine.assemblyline"],
+ *       "parameters": { "channel.length": "16" } },
  *     { "module": "other_multiblock", "format": "png", "select": ["search", "altar"],
  *       "azimuth": 0, "elevation": 85, "size": 2048, "suffix": "-top" }
  *   ]
@@ -29,7 +32,8 @@ import com.google.gson.Gson;
  * </pre>
  *
  * <p>
- * {@code select} takes the same words as {@code /wiki batch export}. Camera and size fall back to the module's
+ * {@code select} takes the same words as {@code /wiki batch export}. {@code parameters} sets subject parameters the
+ * way the GUI would; an unknown parameter or value rejects the entry. Camera and size fall back to the module's
  * default camera and 1024 pixels. {@code catalogs} writes each named module's subject list, which is where the ids
  * for {@code select} come from.
  * </p>
@@ -54,6 +58,11 @@ public final class AutorunJob {
         private Double scale;
         private Integer size;
         private String suffix;
+        private Map<String, String> parameters;
+
+        public Map<String, String> parameters() {
+            return parameters == null ? Collections.<String, String>emptyMap() : parameters;
+        }
 
         public String module() {
             return module == null ? "" : module;

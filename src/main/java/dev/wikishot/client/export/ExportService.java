@@ -27,9 +27,8 @@ import dev.wikishot.client.render.RenderedImage;
 /** Shared single-image export path used by immediate GUI and queued exports. */
 public final class ExportService {
 
-    /** The structure viewer's default frame is 800x600; its cover is drawn at the same shape, larger. */
-    private static final int COVER_WIDTH = 1200;
-    private static final int COVER_HEIGHT = 900;
+    /** Starts the file name of everything exported from a block structure, so a wiki can tell them apart. */
+    private static final String STRUCTURE_PREFIX = "structure_";
 
     private final Minecraft minecraft;
     private final SilhouetteCameraCalibrator batchCalibrator = new SilhouetteCameraCalibrator();
@@ -93,7 +92,7 @@ public final class ExportService {
             File output = ExportPathResolver.allocate(
                 minecraft.mcDataDir,
                 request.moduleId,
-                module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix,
+                baseName(module, request),
                 request.format.extension,
                 exportDate);
             ImageFileWriter.writeAndVerify(rendered.image.image, request.format, output);
@@ -173,8 +172,9 @@ public final class ExportService {
     }
 
     /**
-     * The structure half of an export: the session's blocks go to Lightning, and the picture the Wiki shows before a
-     * reader loads the scene is taken with the camera the scene then opens with.
+     * The structure half of an export: the session's blocks go to Lightning. The picture the Wiki shows before a
+     * reader loads the scene is the picture export of the same build, so it is written here under the scene's own name,
+     * and the scene opens with the camera that picture was taken with.
      */
     private ExportResult exportScene(RenderModule module, ExportRequest request, RenderSubjectSession session,
         SilhouetteCameraCalibrator calibrationCache, Date exportDate, long started, String runId, String channel,
@@ -183,24 +183,22 @@ public final class ExportService {
         if (capture == null) {
             throw new IllegalStateException("This subject is not a block structure: " + request.subjectId);
         }
-        String stem = module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix;
+        String stem = baseName(module, request);
         LightningSceneExporter.Report report = LightningSceneExporter
             .capture(capture, stem, subjectLabel(module, request.subjectId));
-        CameraState camera = frame(request, session, calibrationCache, COVER_WIDTH, COVER_HEIGHT, started);
-        RenderEnvironmentGate.validate(minecraft, runId, channel, COVER_WIDTH, COVER_HEIGHT);
+        int width = request.output.width;
+        int height = request.output.height;
+        CameraState camera = frame(request, session, calibrationCache, width, height, started);
+        RenderEnvironmentGate.validate(minecraft, runId, channel, width, height);
         // Transparent whatever the picture background is set to: the page's own colour shows through, as it does
         // behind the viewer.
-        OffscreenRenderer.Result cover = new OffscreenRenderer().render(
-            new OffscreenRenderRequest(COVER_WIDTH, COVER_HEIGHT, camera, channel, runId + "-cover"),
-            session::render);
+        OffscreenRenderer.Result cover = new OffscreenRenderer()
+            .render(new OffscreenRenderRequest(width, height, camera, channel, runId + "-cover"), session::render);
         if (cover.image.visiblePixels <= 0) throw new EmptyRenderException("the scene cover came out empty");
         File output = ExportPathResolver
             .allocate(minecraft.mcDataDir, request.moduleId, stem, request.format.extension, exportDate);
-        LightningSceneExporter
-            .write(report, ViewerCamera.initialView(camera, COVER_WIDTH, COVER_HEIGHT, capture), output);
-        // The viewer looks the cover up by this exact name, and only as PNG.
-        File coverFile = new File(output.getParentFile(), coverName(output));
-        ImageFileWriter.writeAndVerify(cover.image.image, ExportFormat.PNG, coverFile);
+        LightningSceneExporter.write(report, ViewerCamera.initialView(camera, width, height, capture), output);
+        writeCover(cover.image, output);
         long elapsed = System.nanoTime() - started;
         WikiShot.LOG.info(
             "Export PASS: channel={}, correlation={}, module={}, subject={}, format=lightning, output={}, {}, "
@@ -216,10 +214,31 @@ public final class ExportService {
         return ExportResult.structureSuccess(output, report.summary(), elapsed);
     }
 
-    private static String coverName(File scene) {
+    /**
+     * Writes the scene's cover next to it, named after it. A picture export of the same run has usually written that
+     * file already, with the same pixels. Java 8 cannot encode WebP, so there it is the PNG the viewer used to want.
+     */
+    private static void writeCover(RenderedImage cover, File scene) throws IOException {
         String name = scene.getName();
         int extension = name.lastIndexOf('.');
-        return "Structures-" + (extension < 0 ? name : name.substring(0, extension)) + ".cover.png";
+        String base = extension < 0 ? name : name.substring(0, extension);
+        try {
+            ImageFileWriter.writeAndVerify(
+                cover.image,
+                ExportFormat.WEBP,
+                new File(scene.getParentFile(), base + "." + ExportFormat.WEBP.extension));
+        } catch (IOException unavailable) {
+            WikiShot.LOG.warn("Scene cover written as PNG, WebP failed: {}", unavailable.getMessage());
+            ImageFileWriter.writeAndVerify(
+                cover.image,
+                ExportFormat.PNG,
+                new File(scene.getParentFile(), "Structures-" + base + ".cover.png"));
+        }
+    }
+
+    private static String baseName(RenderModule module, ExportRequest request) {
+        String prefix = module.supportsStructureExport() ? STRUCTURE_PREFIX : "";
+        return prefix + module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix;
     }
 
     private static String subjectLabel(RenderModule module, String subjectId) {

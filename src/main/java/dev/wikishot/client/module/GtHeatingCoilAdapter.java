@@ -50,12 +50,25 @@ final class GtHeatingCoilAdapter {
         int index = 0;
         for (Map.Entry<BlockPosition, Block> placed : blocks.entrySet()) {
             positions[index] = placed.getKey();
-            coilFlags[index] = access.isHeatingCoil(placed.getValue());
             Integer value = metadata.get(placed.getKey());
             metadatas[index] = value == null ? 0 : value.intValue();
+            coilFlags[index] = access.isHeatingCoil(placed.getValue())
+                || isActiveFoundryCasing(placed.getValue(), metadatas[index]);
             index++;
         }
         return GtHeatingCoilPlan.scan(positions, coilFlags, metadatas);
+    }
+
+    /**
+     * The two Exo-Foundry casings its structure wraps in {@code activeCoils}: they are no heating coils, but GregTech
+     * lights them with the same tracker and the same metadata offset.
+     */
+    private static boolean isActiveFoundryCasing(Block block, int metadata) {
+        int base = GtHeatingCoilPlan.baseMetadataOf(metadata);
+        return block != null && (base == 4 || base == 12)
+            && "gregtech.common.blocks.BlockCasingsFoundry".equals(
+                block.getClass()
+                    .getName());
     }
 
     /** Why the running state cannot be offered on this client, or {@code ""} when it can. */

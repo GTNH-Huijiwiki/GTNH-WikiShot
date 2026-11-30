@@ -32,6 +32,12 @@ public interface RenderModule {
     /** Suggested file stem before sanitization; the path policy adds extension and collision suffixes. */
     String exportFileStem(String subjectId);
 
+    /**
+     * Does whatever {@link #subjectParameters} needs before it can list every parameter of a subject, for callers
+     * that set parameters without having previewed the subject. Needs a loaded client world.
+     */
+    default void prepareSubject(String subjectId) {}
+
     /** Suggested file stem computed from an explicit parameter snapshot (used by queued exports). */
     default String exportFileStem(String subjectId, Map<String, String> parameterOverrides) {
         return exportFileStem(subjectId);

@@ -325,6 +325,18 @@ final class GtMultiblockParameterStore {
         return structureParameters(subjectId, null);
     }
 
+    /** The structure a machine builds when nothing was chosen, which is what a file name is compared against. */
+    MultiblockStructureParameters defaultParameters(String subjectId) {
+        // A non-empty override map means "ignore the stored values"; this key matches no parameter.
+        return structureParameters(subjectId, Collections.singletonMap("defaults", ""));
+    }
+
+    /** Whether the machine's native running effect can be installed into a structure of this variant. */
+    boolean effectSupports(GtMultiblockEntry entry, int triggerStackSize) {
+        MultiblockRunningEffect effect = MultiblockRunningEffectRegistry.find(entry);
+        return effect != null && effect.unavailableReason() == null && effect.supports(triggerStackSize);
+    }
+
     /**
      * Resolves a parameter snapshot using explicit string overrides when supplied (for queued exports), falling back
      * to the store's live values when {@code overrides} is null or empty. Never mutates stored values.

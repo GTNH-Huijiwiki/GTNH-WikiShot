@@ -6,7 +6,10 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.WorldSettings;
@@ -27,6 +30,9 @@ import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.OutputSettings;
 import dev.wikishot.client.gui.contract.RenderModule;
 import dev.wikishot.client.gui.contract.RenderSubjectDescriptor;
+import dev.wikishot.client.gui.contract.SubjectParameter;
+import dev.wikishot.client.gui.contract.SubjectParameterOption;
+import dev.wikishot.client.gui.contract.SubjectParameters;
 import dev.wikishot.client.module.WikiShotModules;
 
 /**
@@ -57,6 +63,7 @@ public final class AutorunController {
     private final AutorunJob job;
     private Phase phase = Phase.MENU;
     private int ticks;
+    private int rejectedEntries;
 
     private AutorunController(AutorunJob job) {
         this.job = job;
@@ -101,7 +108,9 @@ public final class AutorunController {
                     minecraft,
                     "succeeded=" + BatchExportController.INSTANCE.succeededCount()
                         + ", failed="
-                        + BatchExportController.INSTANCE.failedCount());
+                        + BatchExportController.INSTANCE.failedCount()
+                        + ", rejectedEntries="
+                        + rejectedEntries);
             }
             default -> {}
         }
@@ -135,6 +144,7 @@ public final class AutorunController {
             try {
                 enqueue(queue, entry);
             } catch (RuntimeException failure) {
+                rejectedEntries++;
                 WikiShot.LOG.error("Autorun export entry rejected: module={}", entry.module(), failure);
             }
         }
@@ -150,20 +160,51 @@ public final class AutorunController {
         CameraInteractionState camera = camera(module.defaultCamera(), entry);
         OutputSettings output = new OutputSettings(entry.size(), entry.size(), BackgroundSettings.transparent());
         for (RenderSubjectDescriptor subject : subjects) {
+            Map<String, String> parameters = parameters(module, subject.id, entry.parameters());
             for (ExportFormat each : formats) {
                 ExportRequest request = new ExportRequest(
                     module.descriptor().id,
                     subject.id,
                     camera,
                     output,
-                    module.subjectParameters(subject.id)
-                        .values(),
+                    parameters,
                     each).withFileSuffix(entry.suffix());
                 for (ExportRequest variant : request.variants(module)) {
                     queue.enqueue(variant, subject.displayName(), BatchExportJob.Source.COMMAND);
                 }
             }
         }
+    }
+
+    /**
+     * A subject's parameters with the entry's own on top. Checked here because a build quietly falls back to the
+     * default for a value it cannot use, which would export a different structure under an ordinary name.
+     */
+    private static Map<String, String> parameters(RenderModule module, String subjectId, Map<String, String> wanted) {
+        if (wanted.isEmpty()) {
+            return module.subjectParameters(subjectId)
+                .values();
+        }
+        module.prepareSubject(subjectId);
+        SubjectParameters current = module.subjectParameters(subjectId);
+        Map<String, String> merged = new LinkedHashMap<>(current.values());
+        for (Map.Entry<String, String> override : wanted.entrySet()) {
+            List<String> legal = new ArrayList<>();
+            for (SubjectParameter definition : current.definitions) {
+                if (!definition.id.equals(override.getKey())) continue;
+                for (SubjectParameterOption option : definition.options) legal.add(option.value);
+            }
+            if (!legal.contains(override.getValue())) {
+                throw new IllegalArgumentException(
+                    subjectId + " does not take "
+                        + override.getKey()
+                        + "="
+                        + override.getValue()
+                        + (legal.isEmpty() ? " (no such parameter)" : " (values: " + legal + ")"));
+            }
+            merged.put(override.getKey(), override.getValue());
+        }
+        return merged;
     }
 
     private static CameraInteractionState camera(CameraInteractionState defaults, AutorunJob.Entry entry) {

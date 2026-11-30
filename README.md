@@ -72,21 +72,29 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 
 - **结构变体**：同一台机器的不同结构（trigger 堆叠数）；
 - **StructureLib 信道**：按信道测量出的不同结构；
-- **运行状态**：部分机器可以切换停机 / 运行画面 —— 发热线圈、信标光柱，以及少数经过验证的
-  **原生运行特效**（太空电梯、纳米锻炉、神之锻炉的环）。
+- **运行状态**：部分机器可以单独切换停机 / 运行画面 —— 发热线圈（含外域铸造厂会发光的机械方块）、信标光柱、
+  转子，以及少数经过验证的**原生运行特效**（太空电梯、纳米锻炉、神之锻炉、鸿蒙之眼）。
 
-运行特效只对**已验证过的机器**开放，其余机器不显示这个参数。
+运行特效只对**已验证过的机器**开放，其余机器不显示这个参数。鸿蒙之眼环绕的行星由它自带的渲染器随机挑选，
+两次导出不一定相同。
 
 另有一个每台机器都有的 **仓室** 参数，决定导出哪几张图：
 
 - **两张**（默认）：一张带仓室（与 NEI 预览一致），一张无仓室（仓室位换成该处本来可放的机械方块，
-  文件名带 `-nohatch`）。预览显示带仓室版；
+  文件名带 `_nohatch`）。预览显示带仓室版；
 - **带仓室** / **无仓室**：只导出那一张。
 
 只能放仓室的位置（例如工业高炉顶部的消声仓）两张图里都保留。无仓室版就是不向 StructureLib
 请求仓室（不带 `gt_hatch` 信道）时搭出的结构；日志里的 `Structure hatches` 行记录各版本实际放了哪些仓室，
 如果无仓室版出现空缺，会另记一条 `Hatch-free build leaves positions empty` 警告。
 3D 场景总是带仓室版，与这个参数无关。
+
+**开机状态** 参数决定机器是否按工作中的样子拍：
+
+- **自动**（默认）：带仓室版停机、不带任何特效（它同时是 3D 场景的封面）；无仓室版开机 ——
+  主机换成工作中的外观，线圈发光，信标开启，转子转动，有已验证运行特效的机器画出特效
+  （该档位没有特效的除外，例如纳米锻炉 4 级以下）。转子是动画，两次导出可能停在不同的帧；
+- **停机** / **开机**：两种仓室版本都按所选状态拍。
 
 ---
 
@@ -110,16 +118,15 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 
 ### 封面与初始视角
 
-每次导出 3D 场景，旁边会同时写出一张 `Structures-<场景文件名>.cover.png`（1200×900，透明背景）。
-这是维基 `{{渲染器}}` 在读者点击加载之前显示的图：模板默认就去取
-`File:Structures-<结构名称>.cover.png`。场景里同时写入初始机位 `embed_initial_view`，
-让加载后的第一个画面与封面是同一个机位。两者都取自导出时的相机，构图和在 WikiShot 里看到的角度一致。
-查看器只在单帧格式里读这个机位（读单结构文档时它自己拼元数据，会丢掉），所以场景用单帧格式写出。
+每次导出 3D 场景，旁边会写出一张与场景同名的 `.webp`：它就是同一结构的带仓室图片（同样的尺寸和机位，
+背景固定透明）。同一次导出里如果也导了图片，两者是同一个文件。场景里同时写入初始机位 `embed_initial_view`，
+让加载后的第一个画面与这张图对齐。查看器只在单帧格式里读这个机位（读单结构文档时它自己拼元数据，
+会丢掉），所以场景用单帧格式写出。
 
-上传时结构名称与封面文件名要对应：场景传到 `Data:Structures/<名称>.json`，封面传为
-`File:Structures-<名称>.cover.png`。改名时两个一起改。封面固定是 PNG（查看器只认这个扩展名），
-不受图片格式选项影响。`{{渲染器}}` 的框默认是 4:3；改成别的宽高比时封面会被裁切或缩放，
-与加载后的画面不再严丝合缝。
+维基侧：场景传到 `Data:Structures/<文件名>.json`，图片传为 `File:<文件名>.webp`。`{{渲染器}}` 对
+`structure_` 开头的结构默认取同名 WebP 作封面，并把整张图按高度放进框里（需要对应版本的
+`零件:StructureViewerBootstrap.js`）；框比图片窄时两者无法严丝合缝。Java 8 无法编码 WebP，
+这时封面按旧约定写成 `Structures-<文件名>.cover.png`。
 
 3D 场景与截图的已知差别：
 
@@ -150,10 +157,15 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
   "exports": [
     { "module": "other_multiblock", "format": "webp+json", "select": ["mod", "AWWayofTime"] },
     { "module": "other_multiblock", "format": "png", "select": ["search", "altar"],
-      "azimuth": 0, "elevation": 85, "size": 2048, "suffix": "-top" }
+      "azimuth": 0, "elevation": 85, "size": 2048, "suffix": "-top" },
+    { "module": "gregtech_multiblock", "format": "webp+json", "select": ["id", "multimachine.assemblyline"],
+      "parameters": { "channel.length": "16" } }
   ]
 }
 ```
+
+`parameters` 按参数 ID 设置对象参数（与界面里的参数相同）；写了不存在的参数或取值，这一条整个被拒绝，
+并计入结束日志里的 `rejectedEntries`。没写的参数取默认值。
 
 `catalogs` 把模块的对象清单（含 ID）写到 `<游戏目录>/wikishot/catalogs/`。
 队列上限 2048 个任务；超出的条目会被拒绝并记日志。
@@ -173,10 +185,13 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 ## 导出位置
 
 ```text
-<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<对象名>[-N].png    （或 .webp）
-<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<对象名>[-N].json   （3D 场景）
-<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/Structures-<对象名>[-N].cover.png   （场景封面）
+<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<文件名>[-N].png    （或 .webp）
+<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<文件名>[-N].json   （3D 场景，旁边有同名 .webp 封面）
 ```
+
+方块结构（选区截图、GT 多方块、其他多方块）的文件名以 `structure_` 开头。GT 多方块是
+`structure_<控制器注册名>`，后面按需接上与默认结构不同的部分：结构变体（`_v4`）、信道取值
+（`_length16`）、`_nohatch`。默认结构的带仓室版就是 `structure_<注册名>`。其他模块用它们自己的对象名。
 
 ## 图片格式
 

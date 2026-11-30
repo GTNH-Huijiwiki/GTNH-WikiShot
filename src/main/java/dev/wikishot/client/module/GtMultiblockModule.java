@@ -58,12 +58,22 @@ public final class GtMultiblockModule implements RenderModule {
     private static final String HATCHES_BOTH = "both";
     private static final String HATCHES_WITH = "with";
     private static final String HATCHES_WITHOUT = "without";
-    private static final String NO_HATCH_SUFFIX = "-nohatch";
+    private static final String NO_HATCH_NAME = "nohatch";
+    /**
+     * Whether the machine is shown working. Automatic shows the build with hatches switched off, because it doubles
+     * as the picture a structure scene opens from, and the build without hatches working.
+     */
+    private static final String STATE_PARAMETER = "machine_state";
+    private static final String STATE_AUTO = "auto";
+    private static final String STATE_STOPPED = "stopped";
+    private static final String STATE_RUNNING = "running";
 
     private final GtMultiblockParameterStore parameters = new GtMultiblockParameterStore();
     private final AtomicLong catalogRevision = new AtomicLong();
     /** Subjects whose hatch parameter was changed from its default. */
     private final Map<String, String> hatchModes = new ConcurrentHashMap<>();
+    /** Subjects whose machine state parameter was changed from its default. */
+    private final Map<String, String> stateModes = new ConcurrentHashMap<>();
     /**
      * Built scenes, keyed by subject and by every parameter that shaped the structure.
      *
@@ -181,10 +191,12 @@ public final class GtMultiblockModule implements RenderModule {
             BlockScene withHatches = null;
             synchronized (sceneCache) {
                 sceneCache.put(cacheKey, result.scene);
-                if (!structureParameters.hatches) {
+                // A running effect takes blocks away by design, so that build says nothing about hatches.
+                if (!structureParameters.hatches && !structureParameters.runningEffect) {
                     withHatches = sceneCache.get(
                         subjectId + '@'
                             + structureParameters.withHatches(true)
+                                .stopped(parameters.defaultParameters(subjectId).rotorState)
                                 .cacheKey());
                 }
             }
@@ -255,10 +267,22 @@ public final class GtMultiblockModule implements RenderModule {
         return HATCHES_WITH.equals(requested) || HATCHES_WITHOUT.equals(requested) ? requested : HATCHES_BOTH;
     }
 
+    private String stateMode(String subjectId, Map<String, String> overrides) {
+        String requested = overrides == null ? null : overrides.get(STATE_PARAMETER);
+        if (requested == null) requested = stateModes.get(subjectId);
+        return STATE_STOPPED.equals(requested) || STATE_RUNNING.equals(requested) ? requested : STATE_AUTO;
+    }
+
     /** The structure to build. When both builds are wanted, a preview shows the one with hatches. */
     private MultiblockStructureParameters structureParameters(String subjectId, Map<String, String> overrides) {
-        return parameters.structureParameters(subjectId, overrides)
+        MultiblockStructureParameters chosen = parameters.structureParameters(subjectId, overrides)
             .withHatches(!HATCHES_WITHOUT.equals(hatchMode(subjectId, overrides)));
+        String state = stateMode(subjectId, overrides);
+        if (STATE_STOPPED.equals(state)) {
+            return chosen.stopped(parameters.defaultParameters(subjectId).rotorState);
+        }
+        if (STATE_AUTO.equals(state) && chosen.hatches) return chosen;
+        return chosen.running(parameters.effectSupports(entries().get(subjectId), chosen.triggerStackSize));
     }
 
     @Override
@@ -279,17 +303,21 @@ public final class GtMultiblockModule implements RenderModule {
     }
 
     private static SubjectParameter hatchParameter() {
+        return choiceParameter(HATCH_PARAMETER, HATCHES_BOTH, HATCHES_WITH, HATCHES_WITHOUT);
+    }
+
+    private static SubjectParameter stateParameter() {
+        return choiceParameter(STATE_PARAMETER, STATE_AUTO, STATE_STOPPED, STATE_RUNNING);
+    }
+
+    /** A parameter the module keeps itself; the first value is the default. */
+    private static SubjectParameter choiceParameter(String id, String... values) {
+        String key = "gui.wikishot.multiblock.parameter." + id;
         List<SubjectParameterOption> options = new ArrayList<>();
-        for (String value : new String[] { HATCHES_BOTH, HATCHES_WITH, HATCHES_WITHOUT }) {
-            options.add(
-                new SubjectParameterOption(value, I18n.format("gui.wikishot.multiblock.parameter.hatches." + value)));
+        for (String value : values) {
+            options.add(new SubjectParameterOption(value, I18n.format(key + "." + value)));
         }
-        return SubjectParameter.enumeration(
-            HATCH_PARAMETER,
-            I18n.format("gui.wikishot.multiblock.parameter.hatches"),
-            I18n.format("gui.wikishot.multiblock.parameter.hatches.tooltip"),
-            options,
-            HATCHES_BOTH);
+        return SubjectParameter.enumeration(id, I18n.format(key), I18n.format(key + ".tooltip"), options, values[0]);
     }
 
     /**
@@ -340,9 +368,11 @@ public final class GtMultiblockModule implements RenderModule {
         if (!entries().containsKey(subjectId)) return measured;
         List<SubjectParameter> definitions = new ArrayList<>();
         definitions.add(hatchParameter());
+        definitions.add(stateParameter());
         definitions.addAll(measured.definitions);
         Map<String, String> values = new LinkedHashMap<>();
         values.put(HATCH_PARAMETER, hatchMode(subjectId, null));
+        values.put(STATE_PARAMETER, stateMode(subjectId, null));
         values.putAll(measured.values());
         return new SubjectParameters(subjectId, parameters.revision(), definitions, values);
     }
@@ -358,6 +388,12 @@ public final class GtMultiblockModule implements RenderModule {
             }
             hatchModes.put(subjectId, value);
             parameters.touch(subjectId);
+        } else if (STATE_PARAMETER.equals(parameterId)) {
+            if (!STATE_AUTO.equals(value) && !STATE_STOPPED.equals(value) && !STATE_RUNNING.equals(value)) {
+                return ModuleActionResult.failure(I18n.format("gui.wikishot.multiblock.parameter_rejected", value));
+            }
+            stateModes.put(subjectId, value);
+            parameters.touch(subjectId);
         } else if (!parameters.apply(subjectId, parameterId, value)) {
             return ModuleActionResult.failure(I18n.format("gui.wikishot.multiblock.parameter_rejected", value));
         }
@@ -370,7 +406,7 @@ public final class GtMultiblockModule implements RenderModule {
         if (!entries().containsKey(subjectId)) {
             return ModuleActionResult.failure(I18n.format("gui.wikishot.multiblock.parameter_none"));
         }
-        boolean hatchesReset = hatchModes.remove(subjectId) != null;
+        boolean hatchesReset = hatchModes.remove(subjectId) != null | stateModes.remove(subjectId) != null;
         boolean measuredReset = parameters.reset(subjectId);
         if (hatchesReset && !measuredReset) parameters.touch(subjectId);
         if (!hatchesReset && !measuredReset) {
@@ -380,12 +416,12 @@ public final class GtMultiblockModule implements RenderModule {
     }
 
     /**
-     * The export stem, carrying a short summary of every parameter that shaped the structure.
+     * The export stem: the controller's registry name, then whatever tells this build from the default one.
      *
      * <p>
-     * Without it two exports of the same machine at different glass or coil tiers would land on the same file
-     * name and the second would be renamed by the collision suffix, leaving a folder where nothing says which
-     * PNG is which. The summary is deliberately readable rather than a hash.
+     * A page can therefore name the default build of a machine from its registry name alone, and each other variant,
+     * channel tier or hatch-free build by what differs. The working state is not named when it is the one the build
+     * gets automatically.
      * </p>
      */
     @Override
@@ -398,9 +434,31 @@ public final class GtMultiblockModule implements RenderModule {
         GtMultiblockEntry entry = entries().get(subjectId);
         if (entry == null) return subjectId;
         MultiblockStructureParameters structure = structureParameters(subjectId, parameterOverrides);
-        String stem = parameters.hasParameters(subjectId) ? entry.subjectId + "-" + structure.exportSummary()
-            : entry.subjectId;
-        return structure.hatches ? stem : stem + NO_HATCH_SUFFIX;
+        MultiblockStructureParameters defaults = parameters.defaultParameters(subjectId);
+        StringBuilder stem = new StringBuilder(entry.subjectId);
+        appendName(stem, structure.structureName(defaults));
+        if (structure.controllerActive) {
+            if (structure.hatches) appendName(stem, STATE_RUNNING);
+        } else {
+            appendName(stem, structure.runtimeName(defaults));
+            if (!structure.hatches && STATE_STOPPED.equals(stateMode(subjectId, parameterOverrides))) {
+                appendName(stem, STATE_STOPPED);
+            }
+        }
+        if (!structure.hatches) appendName(stem, NO_HATCH_NAME);
+        return stem.toString();
+    }
+
+    private static void appendName(StringBuilder stem, String part) {
+        if (!part.isEmpty()) stem.append('_')
+            .append(part);
+    }
+
+    @Override
+    public void prepareSubject(String subjectId) {
+        GtMultiblockEntry entry = entries().get(subjectId);
+        Minecraft minecraft = Minecraft.getMinecraft();
+        if (entry != null && minecraft.theWorld != null) parameters.ensureMeasured(minecraft.theWorld, entry);
     }
 
     @Override
