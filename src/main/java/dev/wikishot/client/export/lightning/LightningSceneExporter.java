@@ -106,10 +106,17 @@ public final class LightningSceneExporter {
         JsonObject envelope = bridge.envelope(report.document);
         FrameDocument.apply(envelope, initialView);
         File temporary = new File(output.getParentFile(), output.getName() + ".tmp");
-        try (
-            Writer writer = new OutputStreamWriter(Files.newOutputStream(temporary.toPath()), StandardCharsets.UTF_8)) {
-            new Gson().toJson(envelope, writer);
+        boolean moved = false;
+        try {
+            try (Writer writer = new OutputStreamWriter(
+                Files.newOutputStream(temporary.toPath()),
+                StandardCharsets.UTF_8)) {
+                new Gson().toJson(envelope, writer);
+            }
+            Files.move(temporary.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            moved = true;
+        } finally {
+            if (!moved && temporary.exists()) temporary.delete();
         }
-        Files.move(temporary.toPath(), output.toPath());
     }
 }

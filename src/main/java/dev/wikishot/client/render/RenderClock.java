@@ -98,7 +98,12 @@ public final class RenderClock implements AutoCloseable {
         RenderClock clock = new RenderClock();
         clock.save();
         active = clock;
-        clock.show(0, allAnimatedSprites());
+        try {
+            clock.show(0, allAnimatedSprites());
+        } catch (RuntimeException | Error failure) {
+            clock.close();
+            throw failure;
+        }
         return clock;
     }
 
@@ -149,6 +154,7 @@ public final class RenderClock implements AutoCloseable {
             }
         }
         savedCounters.clear();
+        reseedMathRandom(System.nanoTime() ^ System.identityHashCode(this));
     }
 
     private void save() {

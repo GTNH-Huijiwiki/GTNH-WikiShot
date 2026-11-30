@@ -108,15 +108,23 @@ public final class AutorunJob {
         try (Reader reader = new InputStreamReader(Files.newInputStream(file.toPath()), StandardCharsets.UTF_8)) {
             AutorunJob job = new Gson().fromJson(reader, AutorunJob.class);
             if (job == null) throw new IOException("Autorun job file is empty: " + file);
+            job.world();
             return job;
-        } catch (com.google.gson.JsonParseException malformed) {
-            throw new IOException("Autorun job file is not valid JSON: " + file, malformed);
+        } catch (com.google.gson.JsonParseException | IllegalArgumentException malformed) {
+            throw new IOException("Autorun job file is not valid: " + file, malformed);
         }
     }
 
     public String world() {
-        return world == null || world.trim()
+        String name = world == null || world.trim()
             .isEmpty() ? DEFAULT_WORLD : world.trim();
+        if (name.length() > 64 || name.contains("..")
+            || name.indexOf('/') >= 0
+            || name.indexOf('\\') >= 0
+            || name.indexOf(':') >= 0) {
+            throw new IllegalArgumentException("Autorun world name must be a simple folder name: " + name);
+        }
+        return name;
     }
 
     public boolean quit() {

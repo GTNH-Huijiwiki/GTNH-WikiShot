@@ -51,12 +51,17 @@ final class InvisiblePartCells {
      * @return how many cells were rewritten
      */
     static int clear(JsonObject structure) {
+        if (structure == null || !structure.has("blockPalette") || !structure.has("cellGrid")) return 0;
         JsonArray palette = structure.getAsJsonArray("blockPalette");
+        JsonArray existingGrid = structure.getAsJsonArray("cellGrid");
+        if (palette == null || existingGrid == null) return 0;
         Set<Integer> cleared = new HashSet<>();
         for (int index = 1; index < palette.size(); index++) {
-            JsonObject entry = palette.get(index)
-                .getAsJsonObject();
-            if (!entry.has("renderMode") || !PLACEHOLDER_RENDER_MODE.equals(
+            JsonElement element = palette.get(index);
+            if (element == null || !element.isJsonObject()) continue;
+            JsonObject entry = element.getAsJsonObject();
+            if (!entry.has("renderMode") || !entry.has("registryId") || !entry.has("meta")) continue;
+            if (!PLACEHOLDER_RENDER_MODE.equals(
                 entry.get("renderMode")
                     .getAsString())) {
                 continue;
@@ -72,11 +77,14 @@ final class InvisiblePartCells {
         int cells = 0;
         // Minecraft 1.7.10 runs Gson 2.2.4, which cannot overwrite an array element: the grid is rebuilt.
         JsonArray grid = new JsonArray();
-        for (JsonElement layer : structure.getAsJsonArray("cellGrid")) {
+        for (JsonElement layer : existingGrid) {
+            if (layer == null || !layer.isJsonArray()) return 0;
             JsonArray rows = new JsonArray();
             for (JsonElement row : layer.getAsJsonArray()) {
+                if (row == null || !row.isJsonArray()) return 0;
                 JsonArray columns = new JsonArray();
                 for (JsonElement cell : row.getAsJsonArray()) {
+                    if (cell == null || !cell.isJsonPrimitive()) return 0;
                     int index = cell.getAsInt();
                     if (cleared.contains(index)) {
                         index = 0;

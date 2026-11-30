@@ -119,21 +119,44 @@ final class RenderCache {
                     .startsWith(base)) return;
             }
             File entry = directory(key);
-            if (!entry.isDirectory() && !entry.mkdirs()) throw new IOException("Cannot create " + entry);
-            for (File file : files) {
-                Files.copy(
-                    file.toPath(),
-                    new File(
-                        entry,
-                        MARKER + file.getName()
-                            .substring(base.length())).toPath(),
-                    StandardCopyOption.REPLACE_EXISTING);
+            File parent = entry.getParentFile();
+            if (!parent.isDirectory() && !parent.mkdirs()) throw new IOException("Cannot create " + parent);
+            File staging = new File(parent, key + ".tmp-" + System.nanoTime());
+            if (!staging.mkdirs()) throw new IOException("Cannot create " + staging);
+            boolean moved = false;
+            try {
+                for (File file : files) {
+                    Files.copy(
+                        file.toPath(),
+                        new File(
+                            staging,
+                            MARKER + file.getName()
+                                .substring(base.length())).toPath(),
+                        StandardCopyOption.REPLACE_EXISTING);
+                }
+                Files.write(new File(staging, STEM_FILE).toPath(), stem.getBytes(StandardCharsets.UTF_8));
+                if (entry.exists()) deleteTree(entry);
+                try {
+                    Files.move(staging.toPath(), entry.toPath(), StandardCopyOption.ATOMIC_MOVE);
+                } catch (java.nio.file.AtomicMoveNotSupportedException fallback) {
+                    Files.move(staging.toPath(), entry.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                moved = true;
+            } finally {
+                if (!moved) deleteTree(staging);
             }
-            // Written last: an entry without it is incomplete and ignored.
-            Files.write(new File(entry, STEM_FILE).toPath(), stem.getBytes(StandardCharsets.UTF_8));
         } catch (IOException failure) {
             WikiShot.LOG.warn("Export not cached: {}", main.getName(), failure);
         }
+    }
+
+    private static void deleteTree(File target) {
+        if (target == null || !target.exists()) return;
+        File[] children = target.listFiles();
+        if (children != null) {
+            for (File child : children) deleteTree(child);
+        }
+        target.delete();
     }
 
     private File directory(String key) {

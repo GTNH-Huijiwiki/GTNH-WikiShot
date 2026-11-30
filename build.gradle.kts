@@ -20,3 +20,9 @@ tasks.named<JavaCompile>("compileInjectedTagsJava") {
     options.forkOptions.executable = stableJavaCompiler.get().executablePath.asFile.absolutePath
     options.forkOptions.jvmArgs = listOf("-J-Dfile.encoding=UTF-8")
 }
+
+// ImageFileWriter instantiates WebPImageWriterSpi / WebPImageReaderSpi directly. Stripping their META-INF/services
+// entries stops Java 8's IIORegistry from loading classfile major 53 classes during PNG ImageIO initialization.
+tasks.named<org.gradle.api.tasks.bundling.Jar>("shadowJar") {
+    exclude("META-INF/services/javax.imageio.spi.*")
+}

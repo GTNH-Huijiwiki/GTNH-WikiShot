@@ -52,6 +52,11 @@ final class AnimationRecorder {
     private static final int MAX_LOOP_TICKS = 100;
     /** A loop of up to three seconds keeps all twenty ticks a second; longer ones are thinned to this many frames. */
     static final int MAX_FRAMES = 60;
+    /**
+     * Pixel budget across all buffered animation frames (~256 MB BufferedImage, ~512 MB peak with encoder int[] copy).
+     * Keeps 1024x1024 at the full 60 frames while preventing OOM at 2048+ resolutions.
+     */
+    private static final long MAX_RECORDING_PIXELS = 64L * 1024L * 1024L;
     /** Movement that follows the clock is drawn every tick, as the game draws it at least that often. */
     private static final int CLOCK_STEP_TICKS = 1;
 
@@ -66,6 +71,17 @@ final class AnimationRecorder {
      */
     static Recording record(RenderClock clock, BufferedImage still, List<TextureAtlasSprite> drawn, Frames frames)
         throws Exception {
+        long framePixels = (long) still.getWidth() * (long) still.getHeight();
+        int frameBudget = framePixels <= 0L ? MAX_FRAMES
+            : (int) Math.min(MAX_FRAMES, MAX_RECORDING_PIXELS / framePixels);
+        if (frameBudget < 2) {
+            WikiShot.LOG.warn(
+                "Animation skipped: output {}x{} exceeds recording memory budget ({} px max)",
+                still.getWidth(),
+                still.getHeight(),
+                MAX_RECORDING_PIXELS);
+            return null;
+        }
         List<TextureAtlasSprite> all = RenderClock.allAnimatedSprites();
         List<TextureAtlasSprite> textures = drawn.isEmpty() ? all : drawn;
         try {
@@ -108,7 +124,7 @@ final class AnimationRecorder {
                 loop = clock.preferredLoopTicks();
                 step = CLOCK_STEP_TICKS;
             }
-            step = Math.max(Math.max(1, step), (loop + MAX_FRAMES - 1) / MAX_FRAMES);
+            step = Math.max(Math.max(1, step), (loop + frameBudget - 1) / frameBudget);
 
             Map<String, BufferedImage> rendered = new LinkedHashMap<>();
             List<BufferedImage> sequence = new ArrayList<>();

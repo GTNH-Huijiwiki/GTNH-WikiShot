@@ -102,6 +102,8 @@ public final class ExportService {
 
     public ExportResult export(RenderModule module, ExportRequest request, RenderSubjectSession borrowedSession,
         SilhouetteCameraCalibrator calibrationCache, String channel, String correlationId) {
+        written.clear();
+        stemOfLastExport = "";
         long started = System.nanoTime();
         RenderSubjectSession session = borrowedSession;
         boolean ownsSession = session == null;
@@ -322,27 +324,35 @@ public final class ExportService {
 
     /** Writes one loop next to a picture of a running machine, if anything in it moves. */
     private void writeAnimation(RenderClock clock, OffscreenRenderRequest picture, RenderSubjectSession session,
-        BufferedImage still, List<TextureAtlasSprite> drawn, File output, String subjectId) throws Exception {
+        BufferedImage still, List<TextureAtlasSprite> drawn, File output, String subjectId) {
         long started = System.nanoTime();
-        AnimationRecorder.Recording recording = AnimationRecorder
-            .record(clock, still, drawn, () -> new OffscreenRenderer().render(picture, session::render).image.image);
-        if (recording == null) return;
-        AnimationBudget.Fitted animation = AnimationBudget.fit(recording.frames, recording.frameMillis);
-        if (animation == null) return;
-        String name = output.getName();
-        File file = new File(
-            output.getParentFile(),
-            name.substring(0, name.lastIndexOf('.')) + ANIMATION_NAME + ".webp");
-        Files.write(file.toPath(), animation.file);
-        written.add(file);
-        WikiShot.LOG.info(
-            "Animation written: subject={}, output={}, bytes={}, {}, {}, elapsedMs={}",
-            subjectId,
-            file.getName(),
-            animation.file.length,
-            recording.summary,
-            animation.summary,
-            millis(System.nanoTime() - started));
+        try {
+            AnimationRecorder.Recording recording = AnimationRecorder.record(
+                clock,
+                still,
+                drawn,
+                () -> new OffscreenRenderer().render(picture, session::render).image.image);
+            if (recording == null) return;
+            AnimationBudget.Fitted animation = AnimationBudget.fit(recording.frames, recording.frameMillis);
+            if (animation == null) return;
+            String name = output.getName();
+            File file = new File(
+                output.getParentFile(),
+                name.substring(0, name.lastIndexOf('.')) + ANIMATION_NAME + ".webp");
+            Files.write(file.toPath(), animation.file);
+            written.add(file);
+            WikiShot.LOG.info(
+                "Animation written: subject={}, output={}, bytes={}, {}, {}, elapsedMs={}",
+                subjectId,
+                file.getName(),
+                animation.file.length,
+                recording.summary,
+                animation.summary,
+                millis(System.nanoTime() - started));
+        } catch (Exception | LinkageError | OutOfMemoryError failure) {
+            // The static picture is already written and verified; an animation failure degrades to still-only.
+            WikiShot.LOG.warn("Animation skipped for {}; keeping still picture", subjectId, failure);
+        }
     }
 
     private static String baseName(RenderModule module, ExportRequest request) {

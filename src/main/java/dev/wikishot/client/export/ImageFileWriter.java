@@ -40,8 +40,10 @@ final class ImageFileWriter {
             // must still be able to export PNG.
             try {
                 WebP.writeAndVerify(image, output);
-            } catch (UnsupportedClassVersionError tooOld) {
-                throw new IOException("WebP export needs a Java 11 or newer game; export PNG instead", tooOld);
+            } catch (LinkageError unavailable) {
+                throw new IOException(
+                    "WebP export is unavailable on this runtime (needs Java 11+ and Kotlin stdlib); export PNG instead",
+                    unavailable);
             }
             return;
         }
@@ -63,8 +65,10 @@ final class ImageFileWriter {
         Files.write(output.toPath(), file);
         try {
             WebP.verifyReadable(image, output);
-        } catch (UnsupportedClassVersionError tooOld) {
-            throw new IOException("WebP export needs a Java 11 or newer game; export PNG instead", tooOld);
+        } catch (LinkageError unavailable) {
+            throw new IOException(
+                "WebP export is unavailable on this runtime (needs Java 11+ and Kotlin stdlib); export PNG instead",
+                unavailable);
         }
     }
 
@@ -81,8 +85,10 @@ final class ImageFileWriter {
     private static byte[] webpBytes(BufferedImage image, float quality) throws IOException {
         try {
             return WebP.bytes(image, quality);
-        } catch (UnsupportedClassVersionError tooOld) {
-            throw new IOException("WebP export needs a Java 11 or newer game", tooOld);
+        } catch (LinkageError unavailable) {
+            throw new IOException(
+                "WebP export is unavailable on this runtime (needs Java 11+ and Kotlin stdlib)",
+                unavailable);
         }
     }
 
