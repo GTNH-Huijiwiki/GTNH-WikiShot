@@ -255,6 +255,7 @@ final class RegionRenderSession implements RenderSubjectSession {
         ensureOpen();
         // The same re-freeze every drawn frame gets, so a structure export sees the state a picture would.
         scene.prepareFrame(tileEntities);
+        EffectCarrierClock.prepare(snapshotWorld, tileEntities);
         return new StructureCapture(
             snapshotWorld,
             scene.contentMinimumX(),
@@ -318,6 +319,7 @@ final class RegionRenderSession implements RenderSubjectSession {
             // Native effect renderers advance their own TileEntity while drawing it, so a synthetic scene
             // re-applies its frozen state here. A captured region does nothing.
             scene.prepareFrame(tileEntities);
+            EffectCarrierClock.prepare(snapshotWorld, tileEntities);
             setupRenderState();
             if (lighting.forceSmoothAmbientOcclusion) minecraft.gameSettings.ambientOcclusion = 2;
             minecraft.entityRenderer.enableLightmap(0.0D);
@@ -762,7 +764,7 @@ final class RegionRenderSession implements RenderSubjectSession {
         }
 
         int rendered = 0;
-        try {
+        try (OffscreenViewPoint viewPoint = new OffscreenViewPoint(modelView)) {
             dispatcher.cacheActiveRenderInfo(
                 snapshotWorld,
                 minecraft.getTextureManager(),
@@ -802,12 +804,22 @@ final class RegionRenderSession implements RenderSubjectSession {
                         rendered++;
                         continue;
                     }
-                    dispatcher.renderTileEntityAt(
+                    viewPoint.lookAt(
+                        tileEntity.xCoord - scene.contentMinimumX() + 0.5D,
+                        tileEntity.yCoord - scene.contentMinimumY() + 0.5D,
+                        tileEntity.zCoord - scene.contentMinimumZ() + 0.5D);
+                    try (CarrierEmphasis emphasis = CarrierEmphasis.of(
                         tileEntity,
-                        tileEntity.xCoord - scene.contentMinimumX(),
-                        tileEntity.yCoord - scene.contentMinimumY(),
-                        tileEntity.zCoord - scene.contentMinimumZ(),
-                        0.0F);
+                        tileEntity.xCoord - scene.contentMinimumX() + 0.5D,
+                        tileEntity.yCoord - scene.contentMinimumY() + 0.5D,
+                        tileEntity.zCoord - scene.contentMinimumZ() + 0.5D)) {
+                        dispatcher.renderTileEntityAt(
+                            tileEntity,
+                            tileEntity.xCoord - scene.contentMinimumX(),
+                            tileEntity.yCoord - scene.contentMinimumY(),
+                            tileEntity.zCoord - scene.contentMinimumZ(),
+                            0.0F);
+                    }
                     rendered++;
                 } catch (RuntimeException | LinkageError failure) {
                     logTileEntityFailure(tileEntity, pass, failure);

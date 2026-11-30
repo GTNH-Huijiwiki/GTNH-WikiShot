@@ -205,6 +205,11 @@ public final class OtherMultiblockModule implements RenderModule {
     }
 
     @Override
+    public boolean reusableExports() {
+        return true;
+    }
+
+    @Override
     public boolean supportsStructureExport() {
         return true;
     }

@@ -1,12 +1,18 @@
 package dev.wikishot.client.export;
 
+import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.export.lightning.LightningSceneExporter;
@@ -21,6 +27,7 @@ import dev.wikishot.client.gui.contract.StructureCapture;
 import dev.wikishot.client.render.CameraState;
 import dev.wikishot.client.render.OffscreenRenderRequest;
 import dev.wikishot.client.render.OffscreenRenderer;
+import dev.wikishot.client.render.RenderClock;
 import dev.wikishot.client.render.RenderEnvironmentGate;
 import dev.wikishot.client.render.RenderedImage;
 
@@ -30,16 +37,67 @@ public final class ExportService {
     /** Starts the file name of everything exported from a block structure, so a wiki can tell them apart. */
     private static final String STRUCTURE_PREFIX = "structure_";
 
+    /** Added to a picture's name for the animation of the same picture. */
+    private static final String ANIMATION_NAME = "_dynamic";
+    private static final int SUPERSAMPLES = 2;
+    private static final int LARGEST_SUPERSAMPLED = 2048;
+
     private final Minecraft minecraft;
     private final SilhouetteCameraCalibrator batchCalibrator = new SilhouetteCameraCalibrator();
+    private final RenderCache cache;
+    private boolean animations = true;
+    private boolean reuse = true;
+    /** The files and the base name of the export in progress, for the cache. */
+    private final List<File> written = new ArrayList<>();
+    private String stemOfLastExport = "";
 
     public ExportService(Minecraft minecraft) {
         if (minecraft == null) throw new IllegalArgumentException("Minecraft is required");
         this.minecraft = minecraft;
+        this.cache = new RenderCache(minecraft.mcDataDir);
     }
 
+    /**
+     * What the following exports do: whether a running machine that moves also gets an animation, and whether an export
+     * that was made before is copied instead of made again. An unattended job sets both.
+     */
+    public void configure(boolean writeAnimations, boolean reuseExports) {
+        animations = writeAnimations;
+        reuse = reuseExports;
+    }
+
+    /** A queued export: made again only when something that goes into it changed. */
     public ExportResult export(RenderModule module, ExportRequest request, String channel, String correlationId) {
-        return export(module, request, null, batchCalibrator, channel, correlationId);
+        if (!reuse || module == null || request == null || !module.reusableExports()) {
+            return export(module, request, null, batchCalibrator, channel, correlationId);
+        }
+        long started = System.nanoTime();
+        String key;
+        try {
+            key = cache.key(request, animations);
+            File restored = cache.restore(key, request, new Date());
+            if (restored != null) {
+                WikiShot.LOG.info(
+                    "Export PASS (cached): channel={}, correlation={}, module={}, subject={}, output={}",
+                    channel,
+                    correlationId,
+                    request.moduleId,
+                    request.subjectId,
+                    restored.getAbsolutePath());
+                return ExportResult.success(restored, System.nanoTime() - started);
+            }
+        } catch (IOException | RuntimeException failure) {
+            WikiShot.LOG.warn("Export cache unavailable: subject={}", request.subjectId, failure);
+            return export(module, request, null, batchCalibrator, channel, correlationId);
+        }
+        written.clear();
+        ExportResult result = export(module, request, null, batchCalibrator, channel, correlationId);
+        if (result.success) {
+            List<File> companions = new ArrayList<>(written);
+            companions.remove(result.output);
+            cache.store(key, request, stemOfLastExport, result.output, companions);
+        }
+        return result;
     }
 
     public ExportResult export(RenderModule module, ExportRequest request, RenderSubjectSession borrowedSession,
@@ -50,7 +108,8 @@ public final class ExportService {
         Date exportDate = new Date();
         String runId = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(exportDate) + "-"
             + safeCorrelation(correlationId);
-        try {
+        // Held from before the scene is built, so the same export draws the same pixels whenever it runs.
+        try (RenderClock clock = RenderClock.hold()) {
             validate(module, request, session, calibrationCache);
             RenderEnvironmentGate.validate(minecraft, runId, channel, request.output.width, request.output.height);
             if (session == null) session = module.openSession(request.subjectId, request.subjectParameters);
@@ -74,18 +133,23 @@ public final class ExportService {
                 request.output.height,
                 started);
             BackgroundSettings background = request.output.background;
-            OffscreenRenderer.Result rendered = new OffscreenRenderer().render(
-                new OffscreenRenderRequest(
-                    request.output.width,
-                    request.output.height,
-                    camera,
-                    channel,
-                    runId,
-                    background.clearRed(),
-                    background.clearGreen(),
-                    background.clearBlue(),
-                    background.clearAlpha()),
-                session::render);
+            OffscreenRenderRequest picture = new OffscreenRenderRequest(
+                request.output.width,
+                request.output.height,
+                camera,
+                channel,
+                runId,
+                background.clearRed(),
+                background.clearGreen(),
+                background.clearBlue(),
+                background.clearAlpha()).supersampled(samples(module, request.output.width, request.output.height));
+            boolean animate = animations && request.format == ExportFormat.WEBP
+                && module.showsRunning(request.subjectId, request.subjectParameters);
+            List<TextureAtlasSprite> sprites = animate ? RenderClock.allAnimatedSprites()
+                : Collections.<TextureAtlasSprite>emptyList();
+            RenderClock.clearSpriteMarks(sprites);
+            OffscreenRenderer.Result rendered = new OffscreenRenderer().render(picture, session::render);
+            List<TextureAtlasSprite> drawn = RenderClock.markedSprites(sprites);
             // Checked before a path is allocated: a frame that drew nothing must leave no file behind and must
             // not consume a name in a dump directory, or the next run's report would point at a useless PNG.
             rejectEmptyRender(rendered.image, request);
@@ -95,7 +159,16 @@ public final class ExportService {
                 baseName(module, request),
                 request.format.extension,
                 exportDate);
-            ImageFileWriter.writeAndVerify(rendered.image.image, request.format, output);
+            if (module.supportsStructureExport() && request.format == ExportFormat.WEBP) {
+                ImageFileWriter.writeStructureWebp(rendered.image.image, output);
+            } else {
+                ImageFileWriter.writeAndVerify(rendered.image.image, request.format, output);
+            }
+            stemOfLastExport = baseName(module, request);
+            written.add(output);
+            if (animate) {
+                writeAnimation(clock, picture, session, rendered.image.image, drawn, output, request.subjectId);
+            }
             long elapsed = System.nanoTime() - started;
             WikiShot.LOG.info(
                 "Export PASS: channel={}, correlation={}, module={}, subject={}, output={}, size={}x{}, "
@@ -162,6 +235,15 @@ public final class ExportService {
         }
     }
 
+    /**
+     * Pictures of block structures are anti-aliased: their many small, slanted edges look broken otherwise, and a
+     * lossy file of the smoothed picture is also the smaller one. Sizes too large to render doubled keep hard edges,
+     * as do other subjects.
+     */
+    private static int samples(RenderModule module, int width, int height) {
+        return module.supportsStructureExport() && Math.max(width, height) <= LARGEST_SUPERSAMPLED ? SUPERSAMPLES : 1;
+    }
+
     /** The camera a picture of the given size is taken with. */
     private static CameraState frame(ExportRequest request, RenderSubjectSession session,
         SilhouetteCameraCalibrator calibrationCache, int width, int height, long revision) {
@@ -192,13 +274,17 @@ public final class ExportService {
         RenderEnvironmentGate.validate(minecraft, runId, channel, width, height);
         // Transparent whatever the picture background is set to: the page's own colour shows through, as it does
         // behind the viewer.
-        OffscreenRenderer.Result cover = new OffscreenRenderer()
-            .render(new OffscreenRenderRequest(width, height, camera, channel, runId + "-cover"), session::render);
+        OffscreenRenderer.Result cover = new OffscreenRenderer().render(
+            new OffscreenRenderRequest(width, height, camera, channel, runId + "-cover")
+                .supersampled(samples(module, width, height)),
+            session::render);
         if (cover.image.visiblePixels <= 0) throw new EmptyRenderException("the scene cover came out empty");
         File output = ExportPathResolver
             .allocate(minecraft.mcDataDir, request.moduleId, stem, request.format.extension, exportDate);
         LightningSceneExporter.write(report, ViewerCamera.initialView(camera, width, height, capture), output);
-        writeCover(cover.image, output);
+        stemOfLastExport = stem;
+        written.add(output);
+        written.add(writeCover(cover.image, output));
         long elapsed = System.nanoTime() - started;
         WikiShot.LOG.info(
             "Export PASS: channel={}, correlation={}, module={}, subject={}, format=lightning, output={}, {}, "
@@ -218,22 +304,45 @@ public final class ExportService {
      * Writes the scene's cover next to it, named after it. A picture export of the same run has usually written that
      * file already, with the same pixels. Java 8 cannot encode WebP, so there it is the PNG the viewer used to want.
      */
-    private static void writeCover(RenderedImage cover, File scene) throws IOException {
+    private static File writeCover(RenderedImage cover, File scene) throws IOException {
         String name = scene.getName();
         int extension = name.lastIndexOf('.');
         String base = extension < 0 ? name : name.substring(0, extension);
+        File webp = new File(scene.getParentFile(), base + "." + ExportFormat.WEBP.extension);
         try {
-            ImageFileWriter.writeAndVerify(
-                cover.image,
-                ExportFormat.WEBP,
-                new File(scene.getParentFile(), base + "." + ExportFormat.WEBP.extension));
+            ImageFileWriter.writeStructureWebp(cover.image, webp);
+            return webp;
         } catch (IOException unavailable) {
             WikiShot.LOG.warn("Scene cover written as PNG, WebP failed: {}", unavailable.getMessage());
-            ImageFileWriter.writeAndVerify(
-                cover.image,
-                ExportFormat.PNG,
-                new File(scene.getParentFile(), "Structures-" + base + ".cover.png"));
+            File png = new File(scene.getParentFile(), "Structures-" + base + ".cover.png");
+            ImageFileWriter.writeAndVerify(cover.image, ExportFormat.PNG, png);
+            return png;
         }
+    }
+
+    /** Writes one loop next to a picture of a running machine, if anything in it moves. */
+    private void writeAnimation(RenderClock clock, OffscreenRenderRequest picture, RenderSubjectSession session,
+        BufferedImage still, List<TextureAtlasSprite> drawn, File output, String subjectId) throws Exception {
+        long started = System.nanoTime();
+        AnimationRecorder.Recording recording = AnimationRecorder
+            .record(clock, still, drawn, () -> new OffscreenRenderer().render(picture, session::render).image.image);
+        if (recording == null) return;
+        AnimationBudget.Fitted animation = AnimationBudget.fit(recording.frames, recording.frameMillis);
+        if (animation == null) return;
+        String name = output.getName();
+        File file = new File(
+            output.getParentFile(),
+            name.substring(0, name.lastIndexOf('.')) + ANIMATION_NAME + ".webp");
+        Files.write(file.toPath(), animation.file);
+        written.add(file);
+        WikiShot.LOG.info(
+            "Animation written: subject={}, output={}, bytes={}, {}, {}, elapsedMs={}",
+            subjectId,
+            file.getName(),
+            animation.file.length,
+            recording.summary,
+            animation.summary,
+            millis(System.nanoTime() - started));
     }
 
     private static String baseName(RenderModule module, ExportRequest request) {

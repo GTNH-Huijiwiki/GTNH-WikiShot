@@ -54,7 +54,7 @@ final class MultiblockRunningEffectRegistry {
                 register(indexed, new SpaceElevatorRunningEffect());
                 register(indexed, new NanoForgeRunningEffect());
                 register(indexed, new ForgeOfGodsRunningEffect());
-                register(indexed, new EyeOfHarmonyRunningEffect());
+                for (MultiblockRunningEffect effect : RenderBlockRunningEffect.all()) register(indexed, effect);
                 byController = Collections.unmodifiableMap(indexed);
             }
             return byController;

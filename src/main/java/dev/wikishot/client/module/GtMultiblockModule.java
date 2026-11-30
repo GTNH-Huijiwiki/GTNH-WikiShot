@@ -424,6 +424,13 @@ public final class GtMultiblockModule implements RenderModule {
      * gets automatically.
      * </p>
      */
+    /** The controller's item: GregTech's machine block, with the machine's registry number as its damage value. */
+    @Override
+    public String subjectItemKey(String subjectId) {
+        GtMultiblockEntry entry = entries().get(subjectId);
+        return entry == null ? null : "gregtech:gt.blockmachines:" + entry.registryIndex;
+    }
+
     @Override
     public String exportFileStem(String subjectId) {
         return exportFileStem(subjectId, null);
@@ -452,6 +459,18 @@ public final class GtMultiblockModule implements RenderModule {
     private static void appendName(StringBuilder stem, String part) {
         if (!part.isEmpty()) stem.append('_')
             .append(part);
+    }
+
+    @Override
+    public boolean showsRunning(String subjectId, Map<String, String> parameterOverrides) {
+        if (!entries().containsKey(subjectId)) return false;
+        MultiblockStructureParameters structure = structureParameters(subjectId, parameterOverrides);
+        return structure.controllerActive && !structure.hatches;
+    }
+
+    @Override
+    public boolean reusableExports() {
+        return true;
     }
 
     @Override

@@ -139,6 +139,7 @@ public final class AutorunController {
             WikiShot.LOG.error("Autorun catalog dump failed", failure);
         }
         BatchExportController queue = BatchExportController.INSTANCE;
+        queue.configureExports(job.animations(), job.cache());
         for (AutorunJob.Entry entry : job.exports()) {
             // A bad entry costs only itself: the rest of an unattended run is still worth having.
             try {
@@ -238,6 +239,8 @@ public final class AutorunController {
             row.addProperty("chineseName", subject.chineseName);
             row.addProperty("modId", subject.modId);
             row.addProperty("fileStem", module.exportFileStem(subject.id));
+            String itemKey = module.subjectItemKey(subject.id);
+            if (itemKey != null) row.addProperty("itemKey", itemKey);
             subjects.add(row);
         }
         File directory = new File(minecraft.mcDataDir, "wikishot/catalogs");

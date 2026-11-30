@@ -33,6 +33,27 @@ public interface RenderModule {
     String exportFileStem(String subjectId);
 
     /**
+     * The key of the item that stands for a subject, as GTNH-Dumper writes item keys, or {@code null} when no one item
+     * does. A catalog lists it so that a page about the item can find the subject's exports.
+     */
+    default String subjectItemKey(String subjectId) {
+        return null;
+    }
+
+    /**
+     * Whether a picture of this build shows the subject working, so that an export also looks for movement in it and
+     * writes an animation when there is some.
+     */
+    default boolean showsRunning(String subjectId, Map<String, String> parameterOverrides) {
+        return false;
+    }
+
+    /** Whether a subject is fully described by its identifier and parameters, so a queued export may be reused. */
+    default boolean reusableExports() {
+        return false;
+    }
+
+    /**
      * Does whatever {@link #subjectParameters} needs before it can list every parameter of a subject, for callers
      * that set parameters without having previewed the subject. Needs a loaded client world.
      */

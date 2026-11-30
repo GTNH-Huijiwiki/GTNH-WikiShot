@@ -471,8 +471,9 @@ final class MultiblockConstructionDriver {
         diagnostics.reset();
         Object environment;
         try {
-            environment = access
-                .createSurvivalEnvironment(access.createCreativeItemSource(diagnostics), world.previewActor());
+            environment = access.createSurvivalEnvironment(
+                access.createCreativeItemSource(controller, diagnostics),
+                world.previewActor());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             WikiShot.LOG.info(
                 "Structure candidate fill skipped, no survival environment: module={}, subject={}, stage={}, "
@@ -848,8 +849,9 @@ final class MultiblockConstructionDriver {
         diagnostics.reset();
         Object environment;
         try {
-            environment = access
-                .createSurvivalEnvironment(access.createCreativeItemSource(diagnostics), world.previewActor());
+            environment = access.createSurvivalEnvironment(
+                access.createCreativeItemSource(controller, diagnostics),
+                world.previewActor());
         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
             throw new StageFailure(
                 STAGE_CONSTRUCT,

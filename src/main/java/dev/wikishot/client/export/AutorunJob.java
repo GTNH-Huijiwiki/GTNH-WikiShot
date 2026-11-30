@@ -32,6 +32,10 @@ import com.google.gson.Gson;
  * </pre>
  *
  * <p>
+ * A running machine that moves also gets an animated WebP unless {@code "animations": false}. Exports made before
+ * are copied from the render cache unless {@code "cache": false}.
+ *
+ * <p>
  * {@code select} takes the same words as {@code /wiki batch export}. {@code parameters} sets subject parameters the
  * way the GUI would; an unknown parameter or value rejects the entry. Camera and size fall back to the module's
  * default camera and 1024 pixels. {@code catalogs} writes each named module's subject list, which is where the ids
@@ -44,6 +48,8 @@ public final class AutorunJob {
 
     private String world;
     private boolean quit;
+    private Boolean animations;
+    private Boolean cache;
     private List<String> catalogs;
     private List<Entry> exports;
 
@@ -115,6 +121,16 @@ public final class AutorunJob {
 
     public boolean quit() {
         return quit;
+    }
+
+    /** Whether running machines that move also get an animation; on unless the job says otherwise. */
+    public boolean animations() {
+        return animations == null || animations;
+    }
+
+    /** Whether an export made before is copied instead of made again; on unless the job says otherwise. */
+    public boolean cache() {
+        return cache == null || cache;
     }
 
     public List<String> catalogs() {

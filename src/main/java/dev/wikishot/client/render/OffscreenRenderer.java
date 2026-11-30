@@ -24,8 +24,10 @@ public final class OffscreenRenderer {
         long readbackNanos;
         long conversionNanos;
         RenderedImage image;
+        int renderWidth = request.width * request.samples;
+        int renderHeight = request.height * request.samples;
         try {
-            framebuffer = new Framebuffer(request.width, request.height, true);
+            framebuffer = new Framebuffer(renderWidth, renderHeight, true);
             framebufferId = framebuffer.framebufferObject;
             framebufferTexture = framebuffer.framebufferTexture;
             framebuffer
@@ -34,7 +36,7 @@ public final class OffscreenRenderer {
             framebuffer.framebufferClear();
             framebuffer.bindFramebuffer(true);
             verifyFramebuffer(framebuffer, request);
-            applyCamera(request.camera, request.width, request.height);
+            applyCamera(request.camera, renderWidth, renderHeight);
 
             long renderStarted = System.nanoTime();
             // The alpha channel of this framebuffer is the exported PNG's transparency, and a third-party
@@ -46,13 +48,14 @@ public final class OffscreenRenderer {
             renderNanos = System.nanoTime() - renderStarted;
 
             long readbackStarted = System.nanoTime();
-            ByteBuffer pixels = BufferUtils.createByteBuffer(request.width * request.height * 4);
+            ByteBuffer pixels = BufferUtils.createByteBuffer(renderWidth * renderHeight * 4);
             guard.preparePixelReadback();
-            GL11.glReadPixels(0, 0, request.width, request.height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+            GL11.glReadPixels(0, 0, renderWidth, renderHeight, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
             verifyNoGlError(request, "pixel-readback");
             readbackNanos = System.nanoTime() - readbackStarted;
 
             long conversionStarted = System.nanoTime();
+            if (request.samples > 1) pixels = average(pixels, request.width, request.height, request.samples);
             image = RenderedImage.fromRgba(pixels, request.width, request.height);
             conversionNanos = System.nanoTime() - conversionStarted;
         } finally {
@@ -68,6 +71,36 @@ public final class OffscreenRenderer {
             readbackNanos,
             conversionNanos,
             System.nanoTime() - totalStarted);
+    }
+
+    /**
+     * Averages each square of samples into one pixel. The framebuffer holds colour already weighted by alpha, so a
+     * plain average of the four channels is right at transparent edges too.
+     */
+    private static ByteBuffer average(ByteBuffer samples, int width, int height, int factor) {
+        ByteBuffer pixels = BufferUtils.createByteBuffer(width * height * 4);
+        int stride = width * factor * 4;
+        byte[] rows = new byte[stride * factor];
+        byte[] row = new byte[width * 4];
+        int count = factor * factor;
+        for (int y = 0; y < height; y++) {
+            samples.position(y * factor * stride);
+            samples.get(rows);
+            for (int x = 0; x < width; x++) {
+                for (int channel = 0; channel < 4; channel++) {
+                    int sum = count / 2;
+                    for (int dy = 0; dy < factor; dy++) {
+                        for (int dx = 0; dx < factor; dx++) {
+                            sum += rows[dy * stride + (x * factor + dx) * 4 + channel] & 255;
+                        }
+                    }
+                    row[x * 4 + channel] = (byte) (sum / count);
+                }
+            }
+            pixels.put(row);
+        }
+        pixels.flip();
+        return pixels;
     }
 
     static void applyCamera(CameraState camera, int width, int height) {

@@ -37,7 +37,6 @@ final class GtNativeEffectAccess {
     static final String SPACE_ELEVATOR_CABLE_BLOCK_FIELD = "sSpaceElevatorCable";
     static final String NANO_FORGE_RENDER_BLOCK_FIELD = "nanoForgeRender";
     static final String FORGE_OF_GODS_RENDER_BLOCK_FIELD = "forgeOfGodsRenderBlock";
-    static final String EYE_OF_HARMONY_RENDER_BLOCK_FIELD = "eyeOfHarmonyRenderBlock";
 
     static final String GREGTECH_API_CLASS = "gregtech.api.GregTechAPI";
     static final String TECTECH_CASINGS_CLASS = "tectech.thing.casing.TTCasingsContainer";
@@ -47,7 +46,6 @@ final class GtNativeEffectAccess {
     static final String SPACE_ELEVATOR_CABLE_BLOCK_CLASS = "gtnhintergalactic.block.BlockSpaceElevatorCable";
     static final String NANO_FORGE_TILE_CLASS = "gregtech.common.tileentities.render.RenderingTileEntityNanoForge";
     static final String FORGE_OF_GODS_TILE_CLASS = "tectech.thing.block.TileEntityForgeOfGods";
-    static final String EYE_OF_HARMONY_TILE_CLASS = "tectech.thing.block.TileEntityEyeOfHarmony";
 
     private static final Map<String, Boolean> LOGGED = new ConcurrentHashMap<>();
 

@@ -13,9 +13,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.block.Block;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.init.Blocks;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraftforge.common.util.ForgeDirection;
+import net.minecraftforge.oredict.OreDictionary;
 
 import dev.wikishot.WikiShot;
 
@@ -451,8 +453,11 @@ final class GtMultiblockAccess {
          * not a second phase to overlay with survival output.
          * </p>
          */
-        Object createCreativeItemSource(StructureBuildDiagnostics diagnostics) {
-            final Object delegate = neiCreativeItemSource;
+        Object createCreativeItemSource(Object controller, StructureBuildDiagnostics diagnostics) {
+            final Object delegate = unusedCopy(neiCreativeItemSource);
+            final boolean oakOnly = controller != null && ANY_WOOD_CONTROLLER.equals(
+                controller.getClass()
+                    .getName());
             InvocationHandler handler = new InvocationHandler() {
 
                 @Override
@@ -466,6 +471,14 @@ final class GtMultiblockAccess {
                     if ("toString".equals(name)) {
                         return delegate == null ? "WikiShot creative structure item source"
                             : "WikiShot diagnostic wrapper around BlockRenderer6343 CreativeItemSource";
+                    }
+                    if (oakOnly && "takeOne".equals(name)
+                        && arguments != null
+                        && arguments.length == 2
+                        && arguments[0] instanceof ItemStack
+                        && isWoodOtherThanOak((ItemStack) arguments[0])) {
+                        // The walk goes on to the next candidate until it reaches oak.
+                        return Boolean.FALSE;
                     }
                     if (delegate != null) {
                         boolean concrete = ("takeOne".equals(name) || "takeAll".equals(name)) && parameters.length == 2
@@ -504,6 +517,89 @@ final class GtMultiblockAccess {
                 GtMultiblockAccess.class.getClassLoader(),
                 new Class<?>[] { itemSourceType },
                 handler);
+        }
+
+        /**
+         * The Extreme Industrial Apiary, whose walls take any planks and any wooden slab. StructureLib asks for those
+         * one candidate at a time and places the first one granted, and GregTech lists them in the order of a hash map,
+         * so the wood would differ from one run of the game to the next.
+         */
+        private static final String ANY_WOOD_CONTROLLER = "kubatech.tileentity.gregtech.multiblock.MTEMegaIndustrialApiary";
+
+        private static boolean isWoodOtherThanOak(ItemStack stack) {
+            Item item = stack.getItem();
+            if (item == null) return false;
+            boolean oak = stack.getItemDamage() == 0
+                && (item == Item.getItemFromBlock(Blocks.planks) || item == Item.getItemFromBlock(Blocks.wooden_slab));
+            if (oak) return false;
+            for (int id : OreDictionary.getOreIDs(stack)) {
+                String name = OreDictionary.getOreName(id);
+                if ("plankWood".equals(name) || "slabWood".equals(name)) return true;
+            }
+            return false;
+        }
+
+        /**
+         * BlockRenderer6343's source with nothing taken from it yet.
+         *
+         * <p>
+         * The shared instance remembers every item it has handed out and offers those first the next time, so the
+         * hatch a position gets would depend on which machines were built before this one. A source of its own for
+         * each build makes the structure depend on the machine alone. The shared instance stands in if one cannot be
+         * made.
+         * </p>
+         *
+         * <p>
+         * Where a position takes any of several items, the first one handed out is NEI's first match, and it keeps
+         * being offered for the rest of that build. A few would then look unlike the machine as players build it, so
+         * the ordinary choice is put in front: see {@link #offerFirst}.
+         * </p>
+         */
+        private static Object unusedCopy(Object shared) {
+            if (shared == null) return null;
+            try {
+                Object copy = shared.getClass()
+                    .getConstructor()
+                    .newInstance();
+                offerFirst(copy);
+                return copy;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                logOnce(
+                    "item-source-copy",
+                    "BlockRenderer6343 item source cannot be copied; hatch positions may depend on export order");
+                return shared;
+            }
+        }
+
+        /**
+         * Puts the items every build should prefer on the source's own list of items to offer before any other. Each
+         * is only given where a structure accepts it: the data access hatch itself, where its subclass, the optical
+         * data
+         * connector, would otherwise fill every position (the data bank).
+         */
+        @SuppressWarnings("unchecked")
+        private static void offerFirst(Object source) {
+            try {
+                Field field = source.getClass()
+                    .getDeclaredField("tempItemList");
+                field.setAccessible(true);
+                Map<Object, Object> offered = (Map<Object, Object>) field.get(source);
+                ItemStack dataAccess = gtItem("Hatch_DataAccess_EV");
+                offered.put(dataAccess, dataAccess);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                logOnce(
+                    "item-source-defaults",
+                    "Preferred structure items could not be set; data hatches follow NEI's order: {}",
+                    unavailable.toString());
+            }
+        }
+
+        /** One item of GregTech's {@code ItemList}. */
+        private static ItemStack gtItem(String name) throws ReflectiveOperationException {
+            Object constant = staticField(type("gregtech.api.enums.ItemList"), name);
+            return (ItemStack) constant.getClass()
+                .getMethod("get", long.class, Object[].class)
+                .invoke(constant, Long.valueOf(1L), new Object[0]);
         }
 
         /**
