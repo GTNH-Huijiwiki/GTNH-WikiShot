@@ -1,4 +1,13 @@
 dependencies {
     // WikiShot intentionally supports the Angelica rendering environment only.
     devOnlyNonPublishable("com.github.GTNewHorizons:Angelica:2.2.10:dev")
+
+    // WebP encoder and decoder (libwebp via JNI), the same library GTNH-Dumper uses. Its Kotlin runtime comes from
+    // Forgelin in the pack. The library targets Java 11, so only this dependency may exceed Java 8; on a Java 8 game
+    // WebP export fails with a message and PNG export is unaffected.
+    shadowImplementation("com.github.usefulness:webp-imageio:0.11.0") {
+        transitive = false
+        attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 11) }
+    }
+    compileOnly("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
 }

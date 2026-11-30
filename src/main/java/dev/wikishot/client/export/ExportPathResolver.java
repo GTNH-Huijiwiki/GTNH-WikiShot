@@ -13,7 +13,7 @@ public final class ExportPathResolver {
 
     private ExportPathResolver() {}
 
-    public static File allocatePng(File minecraftDirectory, String moduleId, String fileStem, Date date)
+    public static File allocate(File minecraftDirectory, String moduleId, String fileStem, String extension, Date date)
         throws IOException {
         if (minecraftDirectory == null || date == null) {
             throw new IllegalArgumentException("Minecraft directory and export date are required");
@@ -27,10 +27,10 @@ public final class ExportPathResolver {
             throw new IOException("Cannot create export directory: " + directory.getAbsolutePath());
         }
         String baseName = safeName(fileStem, "export");
-        File preferred = new File(directory, baseName + ".png");
+        File preferred = new File(directory, baseName + "." + extension);
         if (!preferred.exists()) return preferred;
         for (int suffix = 2; suffix <= MAX_COLLISION_SUFFIX; suffix++) {
-            File candidate = new File(directory, baseName + "-" + suffix + ".png");
+            File candidate = new File(directory, baseName + "-" + suffix + "." + extension);
             if (!candidate.exists()) return candidate;
         }
         throw new IOException("Too many exports with the same name in " + directory.getAbsolutePath());

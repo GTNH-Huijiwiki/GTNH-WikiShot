@@ -17,10 +17,20 @@ public final class ExportResult {
     }
 
     static ExportResult success(File output, long elapsedNanos) {
-        return new ExportResult(true, output, "PNG: " + output.getAbsolutePath(), elapsedNanos);
+        String kind = output.getName()
+            .endsWith(".webp") ? "WebP: " : "PNG: ";
+        return new ExportResult(true, output, kind + output.getAbsolutePath(), elapsedNanos);
     }
 
-    static ExportResult failure(String message, long elapsedNanos) {
+    static ExportResult structureSuccess(File output, String summary, long elapsedNanos) {
+        return new ExportResult(
+            true,
+            output,
+            "Lightning scene (" + summary + "): " + output.getAbsolutePath(),
+            elapsedNanos);
+    }
+
+    public static ExportResult failure(String message, long elapsedNanos) {
         return new ExportResult(false, null, "Export failed: " + message, elapsedNanos);
     }
 }

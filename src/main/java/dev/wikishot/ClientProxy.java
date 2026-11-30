@@ -7,6 +7,7 @@ import cpw.mods.fml.client.registry.ClientRegistry;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import dev.wikishot.client.command.CommandWikiShotLab;
+import dev.wikishot.client.export.AutorunController;
 import dev.wikishot.client.export.BatchExportController;
 import dev.wikishot.client.gui.WikiShotGuiController;
 import dev.wikishot.client.selection.RegionSelectionLifecycle;
@@ -37,6 +38,12 @@ public class ClientProxy extends CommonProxy {
             .bus()
             .register(RegionSelectionLifecycle.INSTANCE);
         MinecraftForge.EVENT_BUS.register(SelectionWandMouseHandler.INSTANCE);
+        AutorunController autorun = AutorunController.fromSystemProperty();
+        if (autorun != null) {
+            FMLCommonHandler.instance()
+                .bus()
+                .register(autorun);
+        }
         WikiShot.LOG.info(
             "WikiShot client registered: guiCommand=/wikishotlab gui, guiKey=unbound, "
                 + "blockCommand=/wikishotlab validate, entityCommand=/wikishotlab entity [entityId], "

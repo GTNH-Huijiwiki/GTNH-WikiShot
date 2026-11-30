@@ -67,6 +67,12 @@ final class MultiblockStructureParameters {
      * </p>
      */
     final GtRotorState rotorState;
+    /**
+     * Whether the positions that take a hatch or a bus get one, as NEI's preview shows them, or the casing that
+     * would stand there otherwise. Positions that only ever take a hatch, such as the muffler on top of an Electric
+     * Blast Furnace, keep it either way.
+     */
+    final boolean hatches;
 
     MultiblockStructureParameters(int triggerStackSize, Map<String, Integer> channelTiers) {
         this(triggerStackSize, channelTiers, false);
@@ -92,6 +98,7 @@ final class MultiblockStructureParameters {
         this.coilRuntime = coilRuntime == null ? GtCoilRuntimeState.DEFAULT : coilRuntime;
         this.beaconBeam = beaconBeam == null ? BeaconBeamState.DEFAULT : beaconBeam;
         this.rotorState = rotorState == null ? GtRotorState.DEFAULT : rotorState;
+        this.hatches = true;
         this.triggerStackSize = Math.max(1, triggerStackSize);
         Map<String, Integer> sorted = new TreeMap<>();
         if (channelTiers != null) {
@@ -105,6 +112,20 @@ final class MultiblockStructureParameters {
             }
         }
         this.channelTiers = Collections.unmodifiableMap(new LinkedHashMap<>(sorted));
+    }
+
+    private MultiblockStructureParameters(MultiblockStructureParameters source, boolean hatches) {
+        this.channelTiers = source.channelTiers;
+        this.triggerStackSize = source.triggerStackSize;
+        this.runningEffect = source.runningEffect;
+        this.coilRuntime = source.coilRuntime;
+        this.beaconBeam = source.beaconBeam;
+        this.rotorState = source.rotorState;
+        this.hatches = hatches;
+    }
+
+    MultiblockStructureParameters withHatches(boolean included) {
+        return included == hatches ? this : new MultiblockStructureParameters(this, included);
     }
 
     static MultiblockStructureParameters defaults() {
@@ -139,6 +160,7 @@ final class MultiblockStructureParameters {
         String rotor = rotorState.cacheToken();
         if (!rotor.isEmpty()) key.append('|')
             .append(rotor);
+        if (!hatches) key.append("|hatches=off");
         return key.toString();
     }
 
@@ -148,7 +170,9 @@ final class MultiblockStructureParameters {
      * <p>
      * Channel names are abbreviated to their first four characters, which keeps a stem readable while still
      * distinguishing the configurations a user is likely to export side by side. It is deliberately not a hash:
-     * a person looking at a folder of PNGs should be able to tell which is which.
+     * a person looking at a folder of PNGs should be able to tell which is which. The hatch switch is not part of it:
+     * every machine has that switch, including those whose names carry no summary at all, so the module appends its
+     * own suffix.
      * </p>
      */
     String exportSummary() {

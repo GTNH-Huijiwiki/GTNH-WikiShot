@@ -126,14 +126,18 @@ final class GtMultiblockCatalog {
                 GtMultiblockEntry previous = bySubjectId.get(entry.subjectId);
                 if (previous != null) {
                     duplicateNames++;
+                    boolean replace = isLegacy(previous.implementationClass) && !isLegacy(entry.implementationClass);
+                    GtMultiblockEntry kept = replace ? entry : previous;
+                    GtMultiblockEntry dropped = replace ? previous : entry;
                     WikiShot.LOG.info(
-                        "Duplicate multiblock subject id, keeping the lower registry slot: module={}, subject={}, "
-                            + "kept={}, dropped={}",
+                        "Duplicate multiblock subject id: module={}, subject={}, kept={} ({}), dropped={} ({})",
                         GtMultiblockModule.ID,
                         entry.subjectId,
-                        Integer.valueOf(previous.registryIndex),
-                        Integer.valueOf(index));
-                    continue;
+                        Integer.valueOf(kept.registryIndex),
+                        kept.implementationClass,
+                        Integer.valueOf(dropped.registryIndex),
+                        dropped.implementationClass);
+                    if (!replace) continue;
                 }
                 bySubjectId.put(entry.subjectId, entry);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -158,6 +162,16 @@ final class GtMultiblockCatalog {
             System.nanoTime() - started);
         WikiShot.LOG.info("GT multiblock registry scanned: module={}, {}", GtMultiblockModule.ID, scan.summary());
         return scan;
+    }
+
+    /**
+     * When GregTech reworks a machine's structure it keeps the old controller registered, so that machines already
+     * built in a world keep working, and registers the new one under the same internal name. The old one is the one
+     * to leave out: its structure is not what the machine is built as any more. It may sit in the lower or the higher
+     * registry slot, and its class name is what says which it is.
+     */
+    private static boolean isLegacy(String implementationClass) {
+        return implementationClass.endsWith("Legacy");
     }
 
     private static GtMultiblockEntry describe(GtMultiblockAccess.Resolved access, Object candidate, int index)

@@ -19,7 +19,9 @@ import dev.wikishot.WikiShot;
 import dev.wikishot.client.export.BatchDumpService;
 import dev.wikishot.client.export.BatchExportController;
 import dev.wikishot.client.export.BatchExportJob;
+import dev.wikishot.client.export.ExportResult;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.ModuleActionResult;
 import dev.wikishot.client.gui.contract.RenderModule;
@@ -94,6 +96,7 @@ public final class GuiWikiShot extends GuiScreen {
         moduleActionPanel = new GuiModuleActionPanel(Minecraft.getMinecraft());
         subjectParameterPanel = new GuiSubjectParameterPanel(Minecraft.getMinecraft());
         debugOpen = preferences.debugOpen();
+        parameterPanel.setImageFormat(ExportFormat.imageFormat(preferences.imageFormat()));
     }
 
     @Override
@@ -281,17 +284,35 @@ public final class GuiWikiShot extends GuiScreen {
         if (parameterPanel.consumeEnqueueRequested()) enqueueCurrent(module, subject);
         if (batchPanel.consumeAddRequested()) enqueueCurrent(module, subject);
         if (batchPanel.consumeAddFilteredRequested()) enqueueFiltered(module);
-        if (parameterPanel.consumeExportRequested() && subject != null) {
-            SubjectParameters snapshot = module.subjectParameters(subject.id);
-            parameterPanel.showStatus(
-                previewController.export(
-                    new ExportRequest(
-                        module.descriptor().id,
-                        subject.id,
-                        parameterPanel.camera(),
-                        parameterPanel.output(),
-                        snapshot.values())));
+        if (parameterPanel.consumeStructureEnqueueRequested()) {
+            enqueueCurrent(module, subject, ExportFormat.LIGHTNING_SCENE);
         }
+        if (parameterPanel.consumeExportRequested() && subject != null) {
+            exportNow(module, subject, parameterPanel.imageFormat());
+        }
+        if (parameterPanel.consumeStructureExportRequested() && subject != null) {
+            exportNow(module, subject, ExportFormat.LIGHTNING_SCENE);
+        }
+    }
+
+    private void exportNow(RenderModule module, RenderSubjectDescriptor subject, ExportFormat format) {
+        ExportRequest request = new ExportRequest(
+            module.descriptor().id,
+            subject.id,
+            parameterPanel.camera(),
+            parameterPanel.output(),
+            module.subjectParameters(subject.id)
+                .values(),
+            format);
+        // One click may stand for several files; a failure among them must not be hidden by a later success.
+        String status = "";
+        for (ExportRequest variant : request.variants(module)) {
+            boolean previewed = variant.subjectParameters.equals(request.subjectParameters);
+            ExportResult result = previewController.export(variant, previewed);
+            status = result.message;
+            if (!result.success) break;
+        }
+        parameterPanel.showStatus(status);
     }
 
     @Override
@@ -317,6 +338,7 @@ public final class GuiWikiShot extends GuiScreen {
             return;
         } else {
             parameterPanel.actionPerformed(button);
+            preferences.setImageFormat(parameterPanel.imageFormat().extension);
         }
     }
 
@@ -570,23 +592,30 @@ public final class GuiWikiShot extends GuiScreen {
     }
 
     private void enqueueCurrent(RenderModule module, RenderSubjectDescriptor subject) {
+        enqueueCurrent(module, subject, parameterPanel.imageFormat());
+    }
+
+    private void enqueueCurrent(RenderModule module, RenderSubjectDescriptor subject, ExportFormat format) {
         if (module == null || subject == null) {
             batchPanel.showStatus(I18n.format("gui.wikishot.batch.select_subject"));
             return;
         }
         try {
             SubjectParameters snapshot = module.subjectParameters(subject.id);
-            String queueDisplayName = queueDisplayName(subject, snapshot);
-            BatchExportJob job = BatchExportController.INSTANCE.enqueue(
-                new ExportRequest(
-                    module.descriptor().id,
-                    subject.id,
-                    parameterPanel.camera(),
-                    parameterPanel.output(),
-                    snapshot.values()),
-                queueDisplayName,
-                BatchExportJob.Source.GUI);
-            batchPanel.showStatus(I18n.format("gui.wikishot.batch.queued", job.id, queueDisplayName));
+            ExportRequest request = new ExportRequest(
+                module.descriptor().id,
+                subject.id,
+                parameterPanel.camera(),
+                parameterPanel.output(),
+                snapshot.values(),
+                format);
+            for (ExportRequest variant : request.variants(module)) {
+                String queueDisplayName = queueDisplayName(subject, snapshot, variant);
+                if (format == ExportFormat.LIGHTNING_SCENE) queueDisplayName += " · JSON";
+                BatchExportJob job = BatchExportController.INSTANCE
+                    .enqueue(variant, queueDisplayName, BatchExportJob.Source.GUI);
+                batchPanel.showStatus(I18n.format("gui.wikishot.batch.queued", job.id, queueDisplayName));
+            }
             if (!batchPanel.isExpanded()) batchPanel.toggle();
         } catch (IllegalArgumentException | IllegalStateException failure) {
             batchPanel.showStatus(failure.getMessage());
@@ -594,12 +623,16 @@ public final class GuiWikiShot extends GuiScreen {
         }
     }
 
-    private static String queueDisplayName(RenderSubjectDescriptor subject, SubjectParameters snapshot) {
+    /** Names a job by the values it will be built with, which for one of several variants differ from the panel. */
+    private static String queueDisplayName(RenderSubjectDescriptor subject, SubjectParameters snapshot,
+        ExportRequest request) {
         String base = subject.displayName();
         if (snapshot == null || snapshot.isEmpty()) return base;
         StringBuilder summary = new StringBuilder();
         for (SubjectParameter definition : snapshot.definitions) {
-            String value = snapshot.displayValue(definition.id);
+            String requested = request.subjectParameters.get(definition.id);
+            String value = requested == null ? snapshot.displayValue(definition.id)
+                : definition.displayValue(requested);
             if (value == null || value.isEmpty()) continue;
             if (summary.length() > 0) summary.append(", ");
             summary.append(value);
@@ -614,6 +647,7 @@ public final class GuiWikiShot extends GuiScreen {
                 subjectBrowser.filteredSnapshot(),
                 parameterPanel.camera(),
                 parameterPanel.output(),
+                parameterPanel.imageFormat(),
                 BatchExportJob.Source.GUI);
             batchPanel.showStatus(
                 I18n.format(

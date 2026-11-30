@@ -1,21 +1,23 @@
 package dev.wikishot.client.export;
 
-import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-import javax.imageio.ImageIO;
-
 import net.minecraft.client.Minecraft;
 
 import dev.wikishot.WikiShot;
+import dev.wikishot.client.export.lightning.LightningSceneExporter;
+import dev.wikishot.client.export.lightning.ViewerCamera;
 import dev.wikishot.client.gui.contract.BackgroundSettings;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.RenderModule;
+import dev.wikishot.client.gui.contract.RenderSubjectDescriptor;
 import dev.wikishot.client.gui.contract.RenderSubjectSession;
+import dev.wikishot.client.gui.contract.StructureCapture;
 import dev.wikishot.client.render.CameraState;
 import dev.wikishot.client.render.OffscreenRenderRequest;
 import dev.wikishot.client.render.OffscreenRenderer;
@@ -24,6 +26,10 @@ import dev.wikishot.client.render.RenderedImage;
 
 /** Shared single-image export path used by immediate GUI and queued exports. */
 public final class ExportService {
+
+    /** The structure viewer's default frame is 800x600; its cover is drawn at the same shape, larger. */
+    private static final int COVER_WIDTH = 1200;
+    private static final int COVER_HEIGHT = 900;
 
     private final Minecraft minecraft;
     private final SilhouetteCameraCalibrator batchCalibrator = new SilhouetteCameraCalibrator();
@@ -49,18 +55,25 @@ public final class ExportService {
             validate(module, request, session, calibrationCache);
             RenderEnvironmentGate.validate(minecraft, runId, channel, request.output.width, request.output.height);
             if (session == null) session = module.openSession(request.subjectId, request.subjectParameters);
-            SilhouetteCameraCalibrator.Calibration calibration = calibrationCache.resolve(
-                request.moduleId,
-                request.subjectId,
+            if (request.format == ExportFormat.LIGHTNING_SCENE) {
+                return exportScene(
+                    module,
+                    request,
+                    session,
+                    calibrationCache,
+                    exportDate,
+                    started,
+                    runId,
+                    channel,
+                    correlationId);
+            }
+            CameraState camera = frame(
+                request,
                 session,
-                request.camera,
+                calibrationCache,
                 request.output.width,
                 request.output.height,
-                started,
-                true);
-            CameraState camera = calibration
-                .apply(session.resolveCamera(request.camera, request.output.width, request.output.height))
-                .withScreenOffset(request.camera.screenOffsetX, request.camera.screenOffsetY);
+                started);
             BackgroundSettings background = request.output.background;
             OffscreenRenderer.Result rendered = new OffscreenRenderer().render(
                 new OffscreenRenderRequest(
@@ -77,12 +90,13 @@ public final class ExportService {
             // Checked before a path is allocated: a frame that drew nothing must leave no file behind and must
             // not consume a name in a dump directory, or the next run's report would point at a useless PNG.
             rejectEmptyRender(rendered.image, request);
-            File output = ExportPathResolver.allocatePng(
+            File output = ExportPathResolver.allocate(
                 minecraft.mcDataDir,
                 request.moduleId,
-                module.exportFileStem(request.subjectId, request.subjectParameters),
+                module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix,
+                request.format.extension,
                 exportDate);
-            writeAndVerify(rendered.image, output, request.output.width, request.output.height);
+            ImageFileWriter.writeAndVerify(rendered.image.image, request.format, output);
             long elapsed = System.nanoTime() - started;
             WikiShot.LOG.info(
                 "Export PASS: channel={}, correlation={}, module={}, subject={}, output={}, size={}x{}, "
@@ -149,6 +163,72 @@ public final class ExportService {
         }
     }
 
+    /** The camera a picture of the given size is taken with. */
+    private static CameraState frame(ExportRequest request, RenderSubjectSession session,
+        SilhouetteCameraCalibrator calibrationCache, int width, int height, long revision) {
+        SilhouetteCameraCalibrator.Calibration calibration = calibrationCache
+            .resolve(request.moduleId, request.subjectId, session, request.camera, width, height, revision, true);
+        return calibration.apply(session.resolveCamera(request.camera, width, height))
+            .withScreenOffset(request.camera.screenOffsetX, request.camera.screenOffsetY);
+    }
+
+    /**
+     * The structure half of an export: the session's blocks go to Lightning, and the picture the Wiki shows before a
+     * reader loads the scene is taken with the camera the scene then opens with.
+     */
+    private ExportResult exportScene(RenderModule module, ExportRequest request, RenderSubjectSession session,
+        SilhouetteCameraCalibrator calibrationCache, Date exportDate, long started, String runId, String channel,
+        String correlationId) throws Exception {
+        StructureCapture capture = session.structureCapture();
+        if (capture == null) {
+            throw new IllegalStateException("This subject is not a block structure: " + request.subjectId);
+        }
+        String stem = module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix;
+        LightningSceneExporter.Report report = LightningSceneExporter
+            .capture(capture, stem, subjectLabel(module, request.subjectId));
+        CameraState camera = frame(request, session, calibrationCache, COVER_WIDTH, COVER_HEIGHT, started);
+        RenderEnvironmentGate.validate(minecraft, runId, channel, COVER_WIDTH, COVER_HEIGHT);
+        // Transparent whatever the picture background is set to: the page's own colour shows through, as it does
+        // behind the viewer.
+        OffscreenRenderer.Result cover = new OffscreenRenderer().render(
+            new OffscreenRenderRequest(COVER_WIDTH, COVER_HEIGHT, camera, channel, runId + "-cover"),
+            session::render);
+        if (cover.image.visiblePixels <= 0) throw new EmptyRenderException("the scene cover came out empty");
+        File output = ExportPathResolver
+            .allocate(minecraft.mcDataDir, request.moduleId, stem, request.format.extension, exportDate);
+        LightningSceneExporter
+            .write(report, ViewerCamera.initialView(camera, COVER_WIDTH, COVER_HEIGHT, capture), output);
+        // The viewer looks the cover up by this exact name, and only as PNG.
+        File coverFile = new File(output.getParentFile(), coverName(output));
+        ImageFileWriter.writeAndVerify(cover.image.image, ExportFormat.PNG, coverFile);
+        long elapsed = System.nanoTime() - started;
+        WikiShot.LOG.info(
+            "Export PASS: channel={}, correlation={}, module={}, subject={}, format=lightning, output={}, {}, "
+                + "bytes={}, timingsMs={{total={}}}",
+            channel,
+            correlationId,
+            request.moduleId,
+            request.subjectId,
+            output.getAbsolutePath(),
+            report.summary(),
+            output.length(),
+            millis(elapsed));
+        return ExportResult.structureSuccess(output, report.summary(), elapsed);
+    }
+
+    private static String coverName(File scene) {
+        String name = scene.getName();
+        int extension = name.lastIndexOf('.');
+        return "Structures-" + (extension < 0 ? name : name.substring(0, extension)) + ".cover.png";
+    }
+
+    private static String subjectLabel(RenderModule module, String subjectId) {
+        for (RenderSubjectDescriptor subject : module.snapshotSubjects().entries) {
+            if (subject.id.equals(subjectId)) return subject.displayName();
+        }
+        return subjectId;
+    }
+
     public void clearCalibrationCache() {
         batchCalibrator.clear();
     }
@@ -164,14 +244,6 @@ public final class ExportService {
         if (session != null && !session.subjectId()
             .equals(request.subjectId)) {
             throw new IllegalArgumentException("Borrowed session does not match the export subject");
-        }
-    }
-
-    private static void writeAndVerify(RenderedImage rendered, File output, int width, int height) throws IOException {
-        if (!ImageIO.write(rendered.image, "png", output)) throw new IOException("No PNG writer is available");
-        BufferedImage verification = ImageIO.read(output);
-        if (verification == null || verification.getWidth() != width || verification.getHeight() != height) {
-            throw new IOException("PNG verification failed: " + output.getAbsolutePath());
         }
     }
 

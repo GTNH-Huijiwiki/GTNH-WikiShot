@@ -21,7 +21,8 @@ import dev.wikishot.client.module.WikiShotModules;
 public final class BatchExportController {
 
     public static final BatchExportController INSTANCE = new BatchExportController();
-    public static final int MAX_JOBS = 512;
+    /** Room for a picture of every registered GregTech multiblock in both of its hatch builds, and its scene. */
+    public static final int MAX_JOBS = 2048;
 
     private final List<BatchExportJob> jobs = new ArrayList<>();
     private final ExportService exportService = new ExportService(Minecraft.getMinecraft());
@@ -188,7 +189,9 @@ public final class BatchExportController {
             result = exportService.export(module, job.request, "batch-export", activeBatchId + "-job-" + job.id);
         }
         job.complete(result);
-        if (job.state() == BatchExportJob.State.SUCCEEDED && job.dumpIndexEntry) writeDumpIndex(job);
+        // The dump index lists pictures; a structure scene is not one of its rows.
+        if (job.state() == BatchExportJob.State.SUCCEEDED && job.dumpIndexEntry && job.request.format.isImage())
+            writeDumpIndex(job);
         WikiShot.LOG.info(
             "Batch job finished: batch={}, job={}, state={}, remaining={}, message={}",
             activeBatchId,

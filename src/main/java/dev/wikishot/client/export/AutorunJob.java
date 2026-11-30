@@ -1,0 +1,118 @@
+package dev.wikishot.client.export;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import com.google.gson.Gson;
+
+/**
+ * The job file of an unattended export run, as written by the user:
+ *
+ * <pre>
+ * {
+ *   "world": "wikishot-autorun",
+ *   "quit": true,
+ *   "catalogs": ["gregtech_multiblock"],
+ *   "exports": [
+ *     { "module": "other_multiblock", "format": "webp+json", "select": ["mod", "AWWayofTime"] },
+ *     { "module": "other_multiblock", "format": "png", "select": ["search", "altar"],
+ *       "azimuth": 0, "elevation": 85, "size": 2048, "suffix": "-top" }
+ *   ]
+ * }
+ * </pre>
+ *
+ * <p>
+ * {@code select} takes the same words as {@code /wiki batch export}. Camera and size fall back to the module's
+ * default camera and 1024 pixels. {@code catalogs} writes each named module's subject list, which is where the ids
+ * for {@code select} come from.
+ * </p>
+ */
+public final class AutorunJob {
+
+    private static final String DEFAULT_WORLD = "wikishot-autorun";
+
+    private String world;
+    private boolean quit;
+    private List<String> catalogs;
+    private List<Entry> exports;
+
+    /** One selection of one module, in one or both formats. */
+    public static final class Entry {
+
+        private String module;
+        private String format;
+        private List<String> select;
+        private Float azimuth;
+        private Float elevation;
+        private Double scale;
+        private Integer size;
+        private String suffix;
+
+        public String module() {
+            return module == null ? "" : module;
+        }
+
+        public String format() {
+            return format == null ? "png" : format;
+        }
+
+        public String[] selection() {
+            return select == null ? new String[0] : select.toArray(new String[0]);
+        }
+
+        public Float azimuth() {
+            return azimuth;
+        }
+
+        public Float elevation() {
+            return elevation;
+        }
+
+        public Double scale() {
+            return scale;
+        }
+
+        public int size() {
+            return size == null ? 1024 : size.intValue();
+        }
+
+        /** Appended to the exported file names, so two views of one subject stay distinguishable. */
+        public String suffix() {
+            return suffix == null ? "" : suffix;
+        }
+    }
+
+    public static AutorunJob read(File file) throws IOException {
+        try (Reader reader = new InputStreamReader(Files.newInputStream(file.toPath()), StandardCharsets.UTF_8)) {
+            AutorunJob job = new Gson().fromJson(reader, AutorunJob.class);
+            if (job == null) throw new IOException("Autorun job file is empty: " + file);
+            return job;
+        } catch (com.google.gson.JsonParseException malformed) {
+            throw new IOException("Autorun job file is not valid JSON: " + file, malformed);
+        }
+    }
+
+    public String world() {
+        return world == null || world.trim()
+            .isEmpty() ? DEFAULT_WORLD : world.trim();
+    }
+
+    public boolean quit() {
+        return quit;
+    }
+
+    public List<String> catalogs() {
+        return catalogs == null ? Collections.<String>emptyList() : catalogs;
+    }
+
+    public List<Entry> exports() {
+        return exports == null ? new ArrayList<Entry>() : exports;
+    }
+}

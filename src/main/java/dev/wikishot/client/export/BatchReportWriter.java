@@ -82,6 +82,7 @@ final class BatchReportWriter {
             job.state()
                 .name());
         json.addProperty("moduleId", job.request.moduleId);
+        json.addProperty("format", job.request.format.name());
         json.addProperty("subjectId", job.request.subjectId);
         json.addProperty("displayName", job.displayName);
         json.addProperty("elapsedMillis", job.elapsedNanos() / 1_000_000L);

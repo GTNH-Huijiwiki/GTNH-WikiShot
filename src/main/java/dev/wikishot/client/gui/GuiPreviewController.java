@@ -188,15 +188,23 @@ final class GuiPreviewController implements AutoCloseable {
         }
     }
 
-    String export(ExportRequest snapshot) {
-        if (state == State.CLOSED) return "Preview is closed";
-        if (module == null || subject == null || snapshot == null) return "Select a preview subject before exporting";
-        if (!module.descriptor().id.equals(snapshot.moduleId) || !subject.id.equals(snapshot.subjectId)) {
-            return "Selection changed before export";
+    /**
+     * @param previewed whether the snapshot asks for what the preview already shows. If not, the export opens a
+     *                  session of its own; it still frames the picture with the preview's calibration, so the variants
+     *                  of one subject come out at the same size and position.
+     */
+    ExportResult export(ExportRequest snapshot, boolean previewed) {
+        if (state == State.CLOSED) return ExportResult.failure("Preview is closed", 0L);
+        if (module == null || subject == null || snapshot == null) {
+            return ExportResult.failure("Select a preview subject before exporting", 0L);
         }
-        ExportResult result = exportService.export(module, snapshot, session, calibrator, "gui-export", "immediate");
+        if (!module.descriptor().id.equals(snapshot.moduleId) || !subject.id.equals(snapshot.subjectId)) {
+            return ExportResult.failure("Selection changed before export", 0L);
+        }
+        ExportResult result = exportService
+            .export(module, snapshot, previewed ? session : null, calibrator, "gui-export", "immediate");
         if (result.success) lastExportOutput = result.output;
-        return result.message;
+        return result;
     }
 
     void retry() {
