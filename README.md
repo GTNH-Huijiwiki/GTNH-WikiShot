@@ -79,6 +79,58 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 
 ---
 
+## 结构 3D 导出（Lightning 场景）
+
+选区截图、GT 多方块、其他多方块三个模块除了 PNG，还能把同一个结构导出为 **3D 场景 JSON**，
+也就是维基 `{{渲染器}}` 读取的结构数据。点参数区的 **导出 JSON**（Shift+点击加入队列）。
+
+场景由 [Lightning](https://github.com/Windorain/Lightning) 生成：WikiShot 把预览用的隔离世界交给它，
+扫描和几何捕获都是 Lightning 自己的实现，WikiShot 不另写一套格式。因此需要在 `mods/` 里放一个支持
+`MeshCaptureService.finalizeStructureJson(JsonObject, World)` 的 Lightning 构建；没有时只有 JSON 导出不可用。
+这个入口目前在 [Windorain/Lightning#1](https://github.com/Windorain/Lightning/pull/1)，官方发布版还没有，
+需要从该 PR 的分支构建（`web/` 下先 `corepack pnpm install`，再在 `mod/gtnh` 下 `gradlew assemble`）。
+同一个 PR 还修复了 Angelica 下 OBJ 模型（例如血之祭坛）捕获不到几何的问题。
+
+导出日志与批次结果里带有 Lightning 的捕获计数：`placeholders` 是只能用占位方块代替的格数，
+`lost` 非 0 表示有格子没有被记录。两者不为 0 时请打开结果检查。
+
+实体类模块导出的是生物而不是方块结构，不支持 3D 场景。
+
+3D 场景与截图的已知差别：
+
+- 直接调用 OpenGL 绘制的渲染器（例如 SGCraft 星门）录不到几何：整个结构都录不到时导出报失败，
+  部分录不到时这些格子是占位方块；
+- 灵气节点是一张固定朝向的面片，不会跟着查看器的视角转动；
+- 神秘时代等多方块里本身不绘制、由别的格子代画的部件格，在场景里记为空气（日志里的 `invisibleParts`）；
+- 场景打开时是查看器的默认视角，与导出 PNG 时用的相机无关；
+- 大结构较慢，两千多格的机器需要一到两分钟，期间游戏画面停住。
+
+## 批量与无人值守导出
+
+```text
+/wiki batch export <模块ID> <png|json|both> <all | mod <模组ID> | id <对象ID...> | search <关键词...>>
+/wiki batch run
+```
+
+无人值守时给游戏加 JVM 参数 `-Dwikishot.autorun=<任务文件绝对路径>`。游戏到达主菜单后会打开
+（没有则创建一个超平坦创造模式的）指定存档，按任务文件排队导出，结果写入常规的批次报告：
+
+```json
+{
+  "world": "wikishot-autorun",
+  "quit": true,
+  "catalogs": ["gregtech_multiblock", "other_multiblock"],
+  "exports": [
+    { "module": "other_multiblock", "format": "both", "select": ["mod", "AWWayofTime"] },
+    { "module": "other_multiblock", "format": "png", "select": ["search", "altar"],
+      "azimuth": 0, "elevation": 85, "size": 2048, "suffix": "-top" }
+  ]
+}
+```
+
+`catalogs` 把模块的对象清单（含 ID）写到 `<游戏目录>/wikishot/catalogs/`。
+队列上限 512 个任务；超出的条目会被拒绝并记日志。
+
 ## 最短上手流程
 
 1. 进入世界，确认光影已关闭；
@@ -95,6 +147,7 @@ WikiShot 是一个 **Minecraft 1.7.10 / GT New Horizons 客户端工具**，用�
 
 ```text
 <游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<对象名>[-N].png
+<游戏目录>/wikishot/exports/<yyyy-MM-dd>/<模块 ID>/<对象名>[-N].json   （3D 场景）
 ```
 
 按本地日期分目录，同名文件依次加 `-2`、`-3`，**绝不覆盖**已有文件。

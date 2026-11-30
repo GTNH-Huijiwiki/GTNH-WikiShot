@@ -11,6 +11,7 @@ import net.minecraft.util.ChatComponentText;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import dev.wikishot.WikiShot;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.RenderModule;
 import dev.wikishot.client.gui.contract.RenderModuleRegistry;
@@ -188,7 +189,9 @@ public final class BatchExportController {
             result = exportService.export(module, job.request, "batch-export", activeBatchId + "-job-" + job.id);
         }
         job.complete(result);
-        if (job.state() == BatchExportJob.State.SUCCEEDED && job.dumpIndexEntry) writeDumpIndex(job);
+        // The dump index lists pictures; a structure scene is not one of its rows.
+        if (job.state() == BatchExportJob.State.SUCCEEDED && job.dumpIndexEntry
+            && job.request.format == ExportFormat.PNG) writeDumpIndex(job);
         WikiShot.LOG.info(
             "Batch job finished: batch={}, job={}, state={}, remaining={}, message={}",
             activeBatchId,

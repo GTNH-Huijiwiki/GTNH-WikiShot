@@ -12,6 +12,9 @@ public final class ExportRequest {
     public final CameraInteractionState camera;
     public final OutputSettings output;
     public final Map<String, String> subjectParameters;
+    public final ExportFormat format;
+    /** Appended to the module's file stem; empty for ordinary exports. */
+    public final String fileSuffix;
 
     public ExportRequest(String moduleId, String subjectId, CameraInteractionState camera, OutputSettings output) {
         this(moduleId, subjectId, camera, output, Collections.<String, String>emptyMap());
@@ -19,6 +22,14 @@ public final class ExportRequest {
 
     public ExportRequest(String moduleId, String subjectId, CameraInteractionState camera, OutputSettings output,
         Map<String, String> subjectParameters) {
+        this(moduleId, subjectId, camera, output, subjectParameters, ExportFormat.PNG);
+    }
+
+    public ExportRequest(String moduleId, String subjectId, CameraInteractionState camera, OutputSettings output,
+        Map<String, String> subjectParameters, ExportFormat format) {
+        if (format == null) throw new IllegalArgumentException("Export format is required");
+        this.format = format;
+        this.fileSuffix = "";
         this.moduleId = Contracts.requireIdentifier(moduleId, "export module id");
         this.subjectId = Contracts.requireText(subjectId, "export subject id");
         if (camera == null || output == null) {
@@ -36,5 +47,19 @@ public final class ExportRequest {
             }
             this.subjectParameters = Collections.unmodifiableMap(copied);
         }
+    }
+
+    private ExportRequest(ExportRequest source, String fileSuffix) {
+        moduleId = source.moduleId;
+        subjectId = source.subjectId;
+        camera = source.camera;
+        output = source.output;
+        subjectParameters = source.subjectParameters;
+        format = source.format;
+        this.fileSuffix = fileSuffix == null ? "" : fileSuffix;
+    }
+
+    public ExportRequest withFileSuffix(String suffix) {
+        return new ExportRequest(this, suffix);
     }
 }

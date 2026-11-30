@@ -21,6 +21,18 @@ public interface RenderSubjectSession extends AutoCloseable {
         return Collections.emptyList();
     }
 
+    /**
+     * The block data behind this subject, or {@code null} when it is not a block structure.
+     *
+     * <p>
+     * Like {@link #render()}, this must be called on the render thread, and the result is only valid while the
+     * session is open.
+     * </p>
+     */
+    default StructureCapture structureCapture() {
+        return null;
+    }
+
     @Override
     void close();
 }

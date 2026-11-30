@@ -25,7 +25,7 @@ import dev.wikishot.client.gui.contract.SubjectParameter;
 import dev.wikishot.client.gui.contract.SubjectParameters;
 
 /**
- * Previews non-GregTech multiblock structures (starting with Thaumcraft 4, Automagy and Thaumic Horizons) by
+ * Previews non-GregTech multiblock structures (Thaumcraft 4, Automagy, Thaumic Horizons, SGCraft and Blood Magic) by
  * constructing their real blocks and wand-triggered TileEntity states inside an isolated preview world.
  */
 public final class OtherMultiblockModule implements RenderModule {
@@ -205,6 +205,11 @@ public final class OtherMultiblockModule implements RenderModule {
     }
 
     @Override
+    public boolean supportsStructureExport() {
+        return true;
+    }
+
+    @Override
     public CameraInteractionState defaultCamera() {
         return CameraInteractionState.orthographic(-45.0F, 35.0F);
     }
@@ -251,6 +256,7 @@ public final class OtherMultiblockModule implements RenderModule {
         List<OtherMultiblockDefinition> all = new ArrayList<>();
         all.addAll(ThaumcraftMultiblockDefinitions.createAll());
         all.addAll(SgCraftMultiblockDefinitions.createAll());
+        all.addAll(BloodMagicMultiblockDefinitions.createAll());
         return Collections.unmodifiableList(all);
     }
 

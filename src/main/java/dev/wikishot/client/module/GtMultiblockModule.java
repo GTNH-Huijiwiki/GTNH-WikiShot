@@ -285,6 +285,11 @@ public final class GtMultiblockModule implements RenderModule {
     }
 
     @Override
+    public boolean supportsStructureExport() {
+        return true;
+    }
+
+    @Override
     public CameraInteractionState defaultCamera() {
         return CameraInteractionState.orthographic(-45.0F, 35.0F);
     }

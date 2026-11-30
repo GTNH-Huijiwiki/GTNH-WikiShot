@@ -30,6 +30,7 @@ final class GuiParameterPanel {
     static final int BUTTON_UPDATE_PRESET = 103;
     static final int BUTTON_DELETE_PRESET = 104;
     static final int BUTTON_SIZE = 105;
+    static final int BUTTON_EXPORT_STRUCTURE = 106;
     static final int BUTTON_EXPORT = 107;
     static final int BUTTON_PRESET = 108;
     static final int BUTTON_BACKGROUND = 109;
@@ -72,6 +73,8 @@ final class GuiParameterPanel {
     private final GuiButton deletePresetButton;
     private final GuiButton sizeButton;
     private final GuiButton exportButton;
+    /** Only offered by modules whose subjects are block structures; see RenderModule.supportsStructureExport. */
+    private final GuiButton structureButton;
     private final GuiButton[] quickViewButtons = new GuiButton[QUICK_VIEW_LABELS.length];
     private RenderModule module;
     private CameraInteractionState camera = CameraInteractionState.orthographic(-35.0F, 15.0F);
@@ -82,6 +85,8 @@ final class GuiParameterPanel {
     private int right;
     private boolean deleteArmed;
     private boolean exportRequested;
+    private boolean structureExportRequested;
+    private boolean structureEnqueueRequested;
     private boolean enqueueRequested;
     private String status = "";
     /**
@@ -128,6 +133,13 @@ final class GuiParameterPanel {
             I18n.format("gui.wikishot.preset_delete"));
         sizeButton = new GuiButton(BUTTON_SIZE, 0, 0, 62, 20, "");
         exportButton = new GuiButton(BUTTON_EXPORT, 0, 0, 80, 20, I18n.format("gui.wikishot.export_png"));
+        structureButton = new GuiButton(
+            BUTTON_EXPORT_STRUCTURE,
+            0,
+            0,
+            80,
+            20,
+            I18n.format("gui.wikishot.export_structure"));
         for (int index = 0; index < quickViewButtons.length; index++) {
             quickViewButtons[index] = new GuiButton(
                 BUTTON_QUICK_VIEW_FIRST + index,
@@ -198,6 +210,10 @@ final class GuiParameterPanel {
         // had to split the control area on a narrow window. EXPORT_LEFT_OFFSET keeps it clear of the dropdown.
         exportButton.xPosition = Math.max(left + EXPORT_LEFT_OFFSET, right - exportButton.width);
         exportButton.yPosition = row3;
+        // Above the PNG button, on the preset row: row three has no room for a second wide button. It stays clear of
+        // the preset delete button, which ends 140 pixels past the name field.
+        structureButton.xPosition = Math.max(deletePresetButton.xPosition + 48, right - structureButton.width);
+        structureButton.yPosition = row2;
     }
 
     void installButtons(List<GuiButton> buttons) {
@@ -209,6 +225,7 @@ final class GuiParameterPanel {
         buttons.add(deletePresetButton);
         buttons.add(sizeButton);
         buttons.add(exportButton);
+        buttons.add(structureButton);
         // Draw the dropdowns last so their expanded rows stay above the other controls.
         buttons.add(presetDropdown);
         buttons.add(backgroundDropdown);
@@ -223,6 +240,7 @@ final class GuiParameterPanel {
         deletePresetButton.visible = visible;
         sizeButton.visible = visible;
         exportButton.visible = visible;
+        structureButton.visible = visible && supportsStructureExport();
         presetDropdown.visible = visible;
         backgroundDropdown.visible = visible;
         if (!visible) {
@@ -260,6 +278,7 @@ final class GuiParameterPanel {
         updatePresetButton.enabled = editable;
         deletePresetButton.enabled = editable;
         exportButton.enabled = module != null;
+        structureButton.enabled = module != null;
         sizeButton.displayString = output.width == output.height ? output.width + "²"
             : I18n.format("gui.wikishot.custom");
         if (!status.isEmpty()) {
@@ -336,6 +355,11 @@ final class GuiParameterPanel {
                 if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
                     enqueueRequested = true;
                 } else exportRequested = true;
+            }
+            case BUTTON_EXPORT_STRUCTURE -> {
+                if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
+                    structureEnqueueRequested = true;
+                } else structureExportRequested = true;
             }
             case BUTTON_PRESET -> {
                 // Only one dropdown can be open, and closing the background list cancels a pending deletion.
@@ -597,6 +621,22 @@ final class GuiParameterPanel {
         return requested;
     }
 
+    boolean consumeStructureExportRequested() {
+        boolean requested = structureExportRequested;
+        structureExportRequested = false;
+        return requested;
+    }
+
+    boolean consumeStructureEnqueueRequested() {
+        boolean requested = structureEnqueueRequested;
+        structureEnqueueRequested = false;
+        return requested;
+    }
+
+    private boolean supportsStructureExport() {
+        return module != null && module.supportsStructureExport();
+    }
+
     boolean consumeEnqueueRequested() {
         boolean requested = enqueueRequested;
         enqueueRequested = false;
@@ -616,6 +656,14 @@ final class GuiParameterPanel {
             exportButton.yPosition,
             exportButton.xPosition + exportButton.width,
             exportButton.yPosition + exportButton.height)) return I18n.format("gui.wikishot.export_hint");
+        if (structureButton.visible && contains(
+            mouseX,
+            mouseY,
+            structureButton.xPosition,
+            structureButton.yPosition,
+            structureButton.xPosition + structureButton.width,
+            structureButton.yPosition + structureButton.height))
+            return I18n.format("gui.wikishot.export_structure_hint");
         if (contains(
             mouseX,
             mouseY,

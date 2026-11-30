@@ -13,6 +13,7 @@ import net.minecraft.world.World;
 import org.lwjgl.opengl.GL11;
 
 import dev.wikishot.WikiShot;
+import dev.wikishot.client.gui.contract.CaptureEnvironment;
 
 /**
  * Aligns Thaumcraft's Aura Node billboard renderer ({@code TileNodeRenderer} / {@code UtilsFX.renderFacingStrip})
@@ -41,6 +42,8 @@ final class ThaumcraftNodeRenderHelper {
     private static final String NODE_TYPE_CLASS = "thaumcraft.api.nodes.NodeType";
     private static final String NODE_MODIFIER_CLASS = "thaumcraft.api.nodes.NodeModifier";
     private static final double NODE_VIEWER_DISTANCE = 1.5D;
+    private static final double RECORDING_BILLBOARD_YAW = 135.0D;
+    private static final double RECORDING_BILLBOARD_PITCH = 35.0D;
 
     private static volatile boolean resolved;
     private static volatile Class<?> tileNodeClass;
@@ -205,6 +208,49 @@ final class ThaumcraftNodeRenderHelper {
             ActiveRenderInfo.rotationXZ = prevRotXZ;
             ActiveRenderInfo.rotationXY = prevRotXY;
         }
+    }
+
+    /**
+     * Stands the viewing entity at a node's own block position for a per-cell geometry recording.
+     *
+     * <p>
+     * Such a recording asks each renderer to draw its block at the origin, treating the block's position as the
+     * camera's. The node renderer subtracts the viewing entity's position instead, so the two only agree when the
+     * viewer is exactly there. The billboard, which cannot follow a 3D viewer's camera, is turned towards the usual
+     * isometric angle.
+     * </p>
+     */
+    static CaptureEnvironment enterRecordingViewer(Minecraft minecraft, World snapshotWorld, TileEntity tileEntity) {
+        EntityLivingBase previousViewer = minecraft.renderViewEntity;
+        float prevRotX = ActiveRenderInfo.rotationX;
+        float prevRotZ = ActiveRenderInfo.rotationZ;
+        float prevRotYZ = ActiveRenderInfo.rotationYZ;
+        float prevRotXZ = ActiveRenderInfo.rotationXZ;
+        float prevRotXY = ActiveRenderInfo.rotationXY;
+        minecraft.renderViewEntity = createViewer(
+            snapshotWorld,
+            tileEntity.xCoord,
+            tileEntity.yCoord,
+            tileEntity.zCoord,
+            tileEntity.xCoord + 0.5D,
+            tileEntity.yCoord + 0.5D,
+            tileEntity.zCoord + 0.5D);
+        // The same five values EntityRenderer derives from a viewer's yaw and pitch.
+        double yaw = Math.toRadians(RECORDING_BILLBOARD_YAW);
+        double pitch = Math.toRadians(RECORDING_BILLBOARD_PITCH);
+        ActiveRenderInfo.rotationX = (float) Math.cos(yaw);
+        ActiveRenderInfo.rotationZ = (float) Math.sin(yaw);
+        ActiveRenderInfo.rotationYZ = (float) (-Math.sin(yaw) * Math.sin(pitch));
+        ActiveRenderInfo.rotationXY = (float) (Math.cos(yaw) * Math.sin(pitch));
+        ActiveRenderInfo.rotationXZ = (float) Math.cos(pitch);
+        return () -> {
+            minecraft.renderViewEntity = previousViewer;
+            ActiveRenderInfo.rotationX = prevRotX;
+            ActiveRenderInfo.rotationZ = prevRotZ;
+            ActiveRenderInfo.rotationYZ = prevRotYZ;
+            ActiveRenderInfo.rotationXZ = prevRotXZ;
+            ActiveRenderInfo.rotationXY = prevRotXY;
+        };
     }
 
     private static MultiblockPreviewPlayer createViewer(World snapshotWorld, double x, double y, double z,

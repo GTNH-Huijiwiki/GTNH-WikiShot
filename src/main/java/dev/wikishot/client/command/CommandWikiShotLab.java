@@ -104,6 +104,7 @@ public final class CommandWikiShotLab extends CommandBase {
                 arguments,
                 "add",
                 "dump",
+                "export",
                 "list",
                 "remove",
                 "clear",

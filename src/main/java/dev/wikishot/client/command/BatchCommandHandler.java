@@ -12,6 +12,7 @@ import dev.wikishot.client.export.BatchExportController;
 import dev.wikishot.client.export.BatchExportJob;
 import dev.wikishot.client.gui.contract.BackgroundSettings;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.OutputSettings;
 import dev.wikishot.client.gui.contract.RenderModule;
@@ -36,6 +37,7 @@ final class BatchCommandHandler {
             switch (arguments[0].toLowerCase(java.util.Locale.ROOT)) {
                 case "add" -> add(sender, queue, arguments);
                 case "dump" -> dump(sender, arguments);
+                case "export" -> export(sender, arguments);
                 case "list", "status" -> list(sender, queue, arguments);
                 case "remove" -> remove(sender, queue, arguments);
                 case "clear" -> send(
@@ -58,7 +60,7 @@ final class BatchCommandHandler {
     }
 
     static String usage() {
-        return "/wiki batch <add|dump|list|remove|clear|run|stop|retry>";
+        return "/wiki batch <add|dump|export|list|remove|clear|run|stop|retry>";
     }
 
     private static void add(ICommandSender sender, BatchExportController queue, String[] arguments) {
@@ -151,6 +153,65 @@ final class BatchCommandHandler {
                 + " matched entities ("
                 + result.skippedDuplicates
                 + " duplicate requests skipped). Run /wiki batch run to export.");
+    }
+
+    private static final String EXPORT_USAGE = "Usage: /wiki batch export <moduleId> <png|json|both> "
+        + "<all|mod <modId>|id <subjectId...>|search <query...>>";
+
+    /**
+     * The module-agnostic form of {@code dump}: any module's subjects, as pictures, as Lightning scenes, or both.
+     */
+    private static void export(ICommandSender sender, String[] arguments) {
+        if (arguments.length < 4) throw new IllegalArgumentException(EXPORT_USAGE);
+        RenderModule module = WikiShotModules.registry()
+            .find(arguments[1].toLowerCase(java.util.Locale.ROOT));
+        if (module == null) {
+            StringBuilder known = new StringBuilder();
+            for (RenderModule candidate : WikiShotModules.registry()
+                .modules()) {
+                if (known.length() > 0) known.append(", ");
+                known.append(candidate.descriptor().id);
+            }
+            throw new IllegalArgumentException("Unknown module '" + arguments[1] + "'; modules: " + known);
+        }
+        List<ExportFormat> formats = parseFormats(module, arguments[2]);
+        List<RenderSubjectDescriptor> matches = BatchSubjectSelection
+            .select(module.snapshotSubjects().entries, Arrays.copyOfRange(arguments, 3, arguments.length));
+        if (matches.isEmpty()) throw new IllegalArgumentException("Batch export matched no subjects");
+        int queued = 0;
+        for (ExportFormat format : formats) {
+            queued += BatchDumpService.enqueue(
+                module,
+                matches,
+                module.defaultCamera(),
+                new OutputSettings(1024, 1024, BackgroundSettings.transparent()),
+                format,
+                BatchExportJob.Source.COMMAND).queued;
+        }
+        send(
+            sender,
+            "WikiShot export queued " + queued
+                + " jobs for "
+                + matches.size()
+                + " subjects. Run /wiki batch run to export.");
+    }
+
+    private static List<ExportFormat> parseFormats(RenderModule module, String requested) {
+        List<ExportFormat> formats = new ArrayList<>();
+        switch (requested.toLowerCase(java.util.Locale.ROOT)) {
+            case "png" -> formats.add(ExportFormat.PNG);
+            case "json" -> formats.add(ExportFormat.LIGHTNING_SCENE);
+            case "both" -> {
+                formats.add(ExportFormat.PNG);
+                formats.add(ExportFormat.LIGHTNING_SCENE);
+            }
+            default -> throw new IllegalArgumentException(EXPORT_USAGE);
+        }
+        if (formats.contains(ExportFormat.LIGHTNING_SCENE) && !module.supportsStructureExport()) {
+            throw new IllegalArgumentException(
+                "Module '" + module.descriptor().id + "' has no block structures to write as JSON");
+        }
+        return formats;
     }
 
     private static void list(ICommandSender sender, BatchExportController queue, String[] arguments) {

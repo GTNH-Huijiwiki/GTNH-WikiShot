@@ -37,6 +37,15 @@ public interface RenderModule {
         return exportFileStem(subjectId);
     }
 
+    /**
+     * Whether this module's subjects are block structures, so that its sessions answer
+     * {@link RenderSubjectSession#structureCapture()}. Answered per module so the GUI can offer structure export
+     * without opening a subject.
+     */
+    default boolean supportsStructureExport() {
+        return false;
+    }
+
     CameraInteractionState defaultCamera();
 
     /** Built-in presets are immutable and must use {@link CameraPreset.Source#BUILT_IN}. */

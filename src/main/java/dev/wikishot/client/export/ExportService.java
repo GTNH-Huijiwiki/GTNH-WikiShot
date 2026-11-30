@@ -12,10 +12,14 @@ import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 
 import dev.wikishot.WikiShot;
+import dev.wikishot.client.export.lightning.LightningSceneExporter;
 import dev.wikishot.client.gui.contract.BackgroundSettings;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.RenderModule;
+import dev.wikishot.client.gui.contract.RenderSubjectDescriptor;
 import dev.wikishot.client.gui.contract.RenderSubjectSession;
+import dev.wikishot.client.gui.contract.StructureCapture;
 import dev.wikishot.client.render.CameraState;
 import dev.wikishot.client.render.OffscreenRenderRequest;
 import dev.wikishot.client.render.OffscreenRenderer;
@@ -49,6 +53,9 @@ public final class ExportService {
             validate(module, request, session, calibrationCache);
             RenderEnvironmentGate.validate(minecraft, runId, channel, request.output.width, request.output.height);
             if (session == null) session = module.openSession(request.subjectId, request.subjectParameters);
+            if (request.format == ExportFormat.LIGHTNING_SCENE) {
+                return exportScene(module, request, session, exportDate, started, channel, correlationId);
+            }
             SilhouetteCameraCalibrator.Calibration calibration = calibrationCache.resolve(
                 request.moduleId,
                 request.subjectId,
@@ -80,7 +87,7 @@ public final class ExportService {
             File output = ExportPathResolver.allocatePng(
                 minecraft.mcDataDir,
                 request.moduleId,
-                module.exportFileStem(request.subjectId, request.subjectParameters),
+                module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix,
                 exportDate);
             writeAndVerify(rendered.image, output, request.output.width, request.output.height);
             long elapsed = System.nanoTime() - started;
@@ -147,6 +154,41 @@ public final class ExportService {
             }
             if (ownsSession && calibrationCache == batchCalibrator) calibrationCache.clear();
         }
+    }
+
+    /** The structure half of an export: no camera and no framebuffer, the session's blocks go to Lightning. */
+    private ExportResult exportScene(RenderModule module, ExportRequest request, RenderSubjectSession session,
+        Date exportDate, long started, String channel, String correlationId) throws Exception {
+        StructureCapture capture = session.structureCapture();
+        if (capture == null) {
+            throw new IllegalStateException("This subject is not a block structure: " + request.subjectId);
+        }
+        String stem = module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix;
+        LightningSceneExporter.Report report = LightningSceneExporter
+            .capture(capture, stem, subjectLabel(module, request.subjectId));
+        File output = ExportPathResolver
+            .allocate(minecraft.mcDataDir, request.moduleId, stem, request.format.extension, exportDate);
+        LightningSceneExporter.write(report, output);
+        long elapsed = System.nanoTime() - started;
+        WikiShot.LOG.info(
+            "Export PASS: channel={}, correlation={}, module={}, subject={}, format=lightning, output={}, {}, "
+                + "bytes={}, timingsMs={{total={}}}",
+            channel,
+            correlationId,
+            request.moduleId,
+            request.subjectId,
+            output.getAbsolutePath(),
+            report.summary(),
+            output.length(),
+            millis(elapsed));
+        return ExportResult.structureSuccess(output, report.summary(), elapsed);
+    }
+
+    private static String subjectLabel(RenderModule module, String subjectId) {
+        for (RenderSubjectDescriptor subject : module.snapshotSubjects().entries) {
+            if (subject.id.equals(subjectId)) return subject.displayName();
+        }
+        return subjectId;
     }
 
     public void clearCalibrationCache() {

@@ -38,7 +38,9 @@ import org.lwjgl.opengl.GL11;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
+import dev.wikishot.client.gui.contract.CaptureEnvironment;
 import dev.wikishot.client.gui.contract.RenderSubjectSession;
+import dev.wikishot.client.gui.contract.StructureCapture;
 import dev.wikishot.client.render.Bounds3d;
 import dev.wikishot.client.render.CameraState;
 import dev.wikishot.client.render.OrthographicCameraFitter;
@@ -246,6 +248,40 @@ final class RegionRenderSession implements RenderSubjectSession {
             lines.add("TESR skipped: " + failure);
         }
         return Collections.unmodifiableList(lines);
+    }
+
+    @Override
+    public StructureCapture structureCapture() {
+        ensureOpen();
+        // The same re-freeze every drawn frame gets, so a structure export sees the state a picture would.
+        scene.prepareFrame(tileEntities);
+        return new StructureCapture(
+            snapshotWorld,
+            scene.contentMinimumX(),
+            scene.contentMinimumY(),
+            scene.contentMinimumZ(),
+            scene.contentMaximumX(),
+            scene.contentMaximumY(),
+            scene.contentMaximumZ(),
+            this::enterCaptureEnvironment);
+    }
+
+    /**
+     * What geometry recording needs that the world cannot give.
+     *
+     * <p>
+     * An aura node's billboard is placed from the viewing entity rather than from the coordinates the renderer is
+     * handed, so during a recording the viewer has to stand where that recording puts its origin. A scene holds one
+     * node in every structure WikiShot builds; in an imported region with several, only the first can be right.
+     * </p>
+     */
+    private CaptureEnvironment enterCaptureEnvironment() {
+        for (TileEntity tileEntity : tileEntities) {
+            if (ThaumcraftNodeRenderHelper.isAuraNode(tileEntity) || ThaumcraftNodeRenderHelper.isJarNode(tileEntity)) {
+                return ThaumcraftNodeRenderHelper.enterRecordingViewer(minecraft, snapshotWorld, tileEntity);
+            }
+        }
+        return () -> {};
     }
 
     @Override
