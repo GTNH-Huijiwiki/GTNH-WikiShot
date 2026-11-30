@@ -210,10 +210,10 @@ final class GuiParameterPanel {
         // had to split the control area on a narrow window. EXPORT_LEFT_OFFSET keeps it clear of the dropdown.
         exportButton.xPosition = Math.max(left + EXPORT_LEFT_OFFSET, right - exportButton.width);
         exportButton.yPosition = row3;
-        // Above the PNG button, on the preset row: row three has no room for a second wide button. It stays clear of
-        // the preset delete button, which ends 140 pixels past the name field.
-        structureButton.xPosition = Math.max(deletePresetButton.xPosition + 48, right - structureButton.width);
-        structureButton.yPosition = row2;
+        // At the end of the quick-view row, which is the only row with room to spare: the preset and output rows are
+        // already full at the usual GUI scales.
+        structureButton.xPosition = Math.max(left + quickViewButtons.length * 23 + 2, right - structureButton.width);
+        structureButton.yPosition = quickRow;
     }
 
     void installButtons(List<GuiButton> buttons) {
