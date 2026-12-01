@@ -52,6 +52,7 @@ public final class BatchDumpService {
         Set<String> seenSubjects = new HashSet<>();
         int matched = 0;
         int duplicates = 0;
+        boolean usesStructureWebp = format != ExportFormat.PNG && module.supportsStructureExport();
         for (RenderSubjectDescriptor subject : subjects) {
             matched++;
             Map<String, String> subjectParameters = module.subjectParameters(subject.id)
@@ -68,7 +69,7 @@ public final class BatchDumpService {
                 continue;
             }
             for (ExportRequest variant : request.variants(module)) {
-                if (contains(existing, variant)) {
+                if (contains(existing, variant, usesStructureWebp)) {
                     duplicates++;
                 } else {
                     additions.add(subject);
@@ -88,9 +89,10 @@ public final class BatchDumpService {
         return new Result(matched, additions.size(), duplicates);
     }
 
-    private static boolean contains(List<BatchExportJob> jobs, ExportRequest request) {
+    private static boolean contains(List<BatchExportJob> jobs, ExportRequest request, boolean usesStructureWebp) {
         for (BatchExportJob job : jobs) {
-            if (sameRequest(job.request, request)) return true;
+            if ((!usesStructureWebp || job.request.output.fastStructureWebp == request.output.fastStructureWebp)
+                && sameRequest(job.request, request)) return true;
         }
         return false;
     }

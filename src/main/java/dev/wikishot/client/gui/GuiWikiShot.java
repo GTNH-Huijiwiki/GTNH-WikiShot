@@ -97,6 +97,8 @@ public final class GuiWikiShot extends GuiScreen {
         subjectParameterPanel = new GuiSubjectParameterPanel(Minecraft.getMinecraft());
         debugOpen = preferences.debugOpen();
         parameterPanel.setImageFormat(ExportFormat.imageFormat(preferences.imageFormat()));
+        if (preferences.fastStructureWebp() != null)
+            parameterPanel.setFastStructureWebp(preferences.fastStructureWebp());
     }
 
     @Override
@@ -337,8 +339,11 @@ public final class GuiWikiShot extends GuiScreen {
         } else if (batchPanel.actionPerformed(button)) {
             return;
         } else {
+            boolean previousFastWebp = parameterPanel.output().fastStructureWebp;
             parameterPanel.actionPerformed(button);
             preferences.setImageFormat(parameterPanel.imageFormat().extension);
+            if (parameterPanel.output().fastStructureWebp != previousFastWebp)
+                preferences.setFastStructureWebp(parameterPanel.output().fastStructureWebp);
         }
     }
 

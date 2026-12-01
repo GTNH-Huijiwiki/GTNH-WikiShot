@@ -111,7 +111,7 @@ public final class ExportService {
         String runId = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(exportDate) + "-"
             + safeCorrelation(correlationId);
         // Held from before the scene is built, so the same export draws the same pixels whenever it runs.
-        try (RenderClock clock = RenderClock.hold()) {
+        try (RenderClock clock = RenderClock.hold(); OffscreenRenderer.Frames frames = new OffscreenRenderer.Frames()) {
             validate(module, request, session, calibrationCache);
             RenderEnvironmentGate.validate(minecraft, runId, channel, request.output.width, request.output.height);
             if (session == null) session = module.openSession(request.subjectId, request.subjectParameters);
@@ -150,7 +150,7 @@ public final class ExportService {
             List<TextureAtlasSprite> sprites = animate ? RenderClock.allAnimatedSprites()
                 : Collections.<TextureAtlasSprite>emptyList();
             RenderClock.clearSpriteMarks(sprites);
-            OffscreenRenderer.Result rendered = new OffscreenRenderer().render(picture, session::render);
+            OffscreenRenderer.Result rendered = frames.render(picture, session::render);
             List<TextureAtlasSprite> drawn = RenderClock.markedSprites(sprites);
             // Checked before a path is allocated: a frame that drew nothing must leave no file behind and must
             // not consume a name in a dump directory, or the next run's report would point at a useless PNG.
@@ -162,14 +162,14 @@ public final class ExportService {
                 request.format.extension,
                 exportDate);
             if (module.supportsStructureExport() && request.format == ExportFormat.WEBP) {
-                ImageFileWriter.writeStructureWebp(rendered.image.image, output);
+                ImageFileWriter.writeStructureWebp(rendered.image.image, output, request.output.fastStructureWebp);
             } else {
                 ImageFileWriter.writeAndVerify(rendered.image.image, request.format, output);
             }
             stemOfLastExport = baseName(module, request);
             written.add(output);
             if (animate) {
-                writeAnimation(clock, picture, session, rendered.image.image, drawn, output, request.subjectId);
+                writeAnimation(clock, frames, picture, session, rendered.image.image, drawn, output, request.subjectId);
             }
             long elapsed = System.nanoTime() - started;
             WikiShot.LOG.info(
@@ -286,7 +286,7 @@ public final class ExportService {
         LightningSceneExporter.write(report, ViewerCamera.initialView(camera, width, height, capture), output);
         stemOfLastExport = stem;
         written.add(output);
-        written.add(writeCover(cover.image, output));
+        written.add(writeCover(cover.image, output, request.output.fastStructureWebp));
         long elapsed = System.nanoTime() - started;
         WikiShot.LOG.info(
             "Export PASS: channel={}, correlation={}, module={}, subject={}, format=lightning, output={}, {}, "
@@ -303,16 +303,17 @@ public final class ExportService {
     }
 
     /**
-     * Writes the scene's cover next to it, named after it. A picture export of the same run has usually written that
-     * file already, with the same pixels. Java 8 cannot encode WebP, so there it is the PNG the viewer used to want.
+     * The wiki looks up the cover by the scene's exact base name. Intentionally overwrite an earlier same-name
+     * picture, including one encoded with another WebP preset, so the viewer shows the cover from this scene export.
+     * Java 8 uses the viewer's PNG fallback name.
      */
-    private static File writeCover(RenderedImage cover, File scene) throws IOException {
+    private static File writeCover(RenderedImage cover, File scene, boolean fast) throws IOException {
         String name = scene.getName();
         int extension = name.lastIndexOf('.');
         String base = extension < 0 ? name : name.substring(0, extension);
         File webp = new File(scene.getParentFile(), base + "." + ExportFormat.WEBP.extension);
         try {
-            ImageFileWriter.writeStructureWebp(cover.image, webp);
+            ImageFileWriter.writeStructureWebp(cover.image, webp, fast);
             return webp;
         } catch (IOException unavailable) {
             WikiShot.LOG.warn("Scene cover written as PNG, WebP failed: {}", unavailable.getMessage());
@@ -323,15 +324,13 @@ public final class ExportService {
     }
 
     /** Writes one loop next to a picture of a running machine, if anything in it moves. */
-    private void writeAnimation(RenderClock clock, OffscreenRenderRequest picture, RenderSubjectSession session,
-        BufferedImage still, List<TextureAtlasSprite> drawn, File output, String subjectId) {
+    private void writeAnimation(RenderClock clock, OffscreenRenderer.Frames frames, OffscreenRenderRequest picture,
+        RenderSubjectSession session, BufferedImage still, List<TextureAtlasSprite> drawn, File output,
+        String subjectId) {
         long started = System.nanoTime();
         try {
-            AnimationRecorder.Recording recording = AnimationRecorder.record(
-                clock,
-                still,
-                drawn,
-                () -> new OffscreenRenderer().render(picture, session::render).image.image);
+            AnimationRecorder.Recording recording = AnimationRecorder
+                .record(clock, still, drawn, () -> frames.render(picture, session::render).image.image);
             if (recording == null) return;
             AnimationBudget.Fitted animation = AnimationBudget.fit(recording.frames, recording.frameMillis);
             if (animation == null) return;

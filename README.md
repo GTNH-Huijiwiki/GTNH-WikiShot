@@ -102,6 +102,7 @@ WikiShot 是一个面向 **Minecraft 1.7.10 / GT New Horizons** 的客户端离�
 
 输出区上方的 **PNG / WebP** 按钮决定图片格式（自动记住偏好，对立即导出、入队与批量筛选均生效）。WebP 编码内置 [webp-imageio](https://github.com/usefulness/webp-imageio)（需要 Java 11+）：
 - **方块结构（选区、GT 多方块、其他多方块）**：图片与 3D 封面以 2× 超采样抗锯齿渲染后缩回（边长超过 2048 时不超采样）；导出 WebP 时使用质量 90 的有损压缩（透明通道无损），体积大幅缩小且肉眼几乎无损；如需逐像素无损请选择 PNG。
+- **快速 WebP** 可用较大的文件换取更快的编码。在结构模块中按住 `Shift` 点击 **PNG / WebP 格式按钮**，即可切换静态结构图和 3D 封面的编码档位。`WebP快` 表示已开启。两档使用相同的起始质量和超限降档规则。命令行批量导出可用 JVM 参数 `-Dwikishot.fastStructureWebp=true` 开启，autorun 的单个导出条目可用 `"fastStructureWebp": true` 或 `false` 覆盖启动设置。
 - **实体证件照与变体**：保持硬边无损渲染；WebP 写出后逐像素校验，与 PNG 完全一致。
 
 ### 运行态动态 WebP（`_dynamic.webp`）
@@ -128,7 +129,7 @@ WikiShot 是一个面向 **Minecraft 1.7.10 / GT New Horizons** 的客户端离�
 ```
 
 - 方块结构模块统一以 `structure_` 开头；GT 多方块使用 `structure_<控制器注册名>`，仅追加与默认不同的后缀（如 `_v4`、`_length16`、`_nohatch`）。
-- 按本地日期分目录，同名文件自动追加 `-2`、`-3`，**绝不覆盖**已有文件。
+- 按本地日期分目录，主文件同名时自动追加 `-2`、`-3`。Wiki 模板按场景名查找封面，所以导出场景或从缓存恢复场景时，都会用这次的封面覆盖与最终 JSON 同名的 WebP。
 
 ---
 

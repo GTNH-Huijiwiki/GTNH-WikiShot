@@ -119,6 +119,7 @@ final class BatchReportWriter {
         JsonObject outputJson = new JsonObject();
         outputJson.addProperty("width", job.request.output.width);
         outputJson.addProperty("height", job.request.output.height);
+        outputJson.addProperty("fastStructureWebp", job.request.output.fastStructureWebp);
         BackgroundSettings background = job.request.output.background;
         outputJson.addProperty("red", background.red);
         outputJson.addProperty("green", background.green);

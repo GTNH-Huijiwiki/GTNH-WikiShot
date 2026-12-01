@@ -38,6 +38,7 @@ final class GuiPreferencesStore {
     private String lastModuleId = "";
     private boolean debugOpen;
     private String imageFormat = "";
+    private Boolean fastStructureWebp;
 
     GuiPreferencesStore(File minecraftDirectory) {
         file = new File(new File(minecraftDirectory, "config/wikishot"), "gui-preferences.json");
@@ -71,6 +72,14 @@ final class GuiPreferencesStore {
         imageFormat = value == null ? "" : value;
     }
 
+    Boolean fastStructureWebp() {
+        return fastStructureWebp;
+    }
+
+    void setFastStructureWebp(boolean fast) {
+        fastStructureWebp = fast;
+    }
+
     void observe(String moduleId, String subjectId) {
         if (moduleId == null || moduleId.trim()
             .isEmpty()) return;
@@ -100,6 +109,7 @@ final class GuiPreferencesStore {
         root.addProperty("lastModuleId", lastModuleId);
         root.addProperty("debugOpen", debugOpen);
         root.addProperty("imageFormat", imageFormat);
+        if (fastStructureWebp != null) root.addProperty("fastStructureWebp", fastStructureWebp);
         JsonObject selected = new JsonObject();
         for (Map.Entry<String, String> entry : selectedSubjects.entrySet()) {
             selected.addProperty(entry.getKey(), entry.getValue());
@@ -141,6 +151,8 @@ final class GuiPreferencesStore {
             debugOpen = root.has("debugOpen") && root.get("debugOpen")
                 .getAsBoolean();
             imageFormat = optionalString(root, "imageFormat");
+            if (root.has("fastStructureWebp")) fastStructureWebp = root.get("fastStructureWebp")
+                .getAsBoolean();
             JsonObject selected = root.getAsJsonObject("selectedSubjects");
             if (selected != null) {
                 for (Map.Entry<String, JsonElement> entry : selected.entrySet()) {
@@ -161,6 +173,7 @@ final class GuiPreferencesStore {
             lastModuleId = "";
             debugOpen = false;
             imageFormat = "";
+            fastStructureWebp = null;
             selectedSubjects.clear();
             recentSubjects.clear();
             WikiShot.LOG.warn("Cannot load WikiShot GUI preferences; using safe defaults: {}", file, failure);

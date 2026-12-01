@@ -292,7 +292,8 @@ final class GuiParameterPanel {
         deletePresetButton.enabled = editable;
         exportButton.enabled = module != null;
         structureButton.enabled = module != null;
-        formatButton.displayString = imageFormat == ExportFormat.WEBP ? "WebP" : "PNG";
+        formatButton.displayString = imageFormat == ExportFormat.PNG ? "PNG"
+            : supportsStructureExport() && output.fastStructureWebp ? I18n.format("gui.wikishot.webp_fast") : "WebP";
         exportButton.displayString = I18n.format("gui.wikishot.export_image", formatButton.displayString);
         sizeButton.displayString = output.width == output.height ? output.width + "²"
             : I18n.format("gui.wikishot.custom");
@@ -371,8 +372,13 @@ final class GuiParameterPanel {
                     enqueueRequested = true;
                 } else exportRequested = true;
             }
-            case BUTTON_IMAGE_FORMAT -> imageFormat = imageFormat == ExportFormat.PNG ? ExportFormat.WEBP
-                : ExportFormat.PNG;
+            case BUTTON_IMAGE_FORMAT -> {
+                if (supportsStructureExport()
+                    && (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT))) {
+                    output = output.withFastStructureWebp(!output.fastStructureWebp);
+                    imageFormat = ExportFormat.WEBP;
+                } else imageFormat = imageFormat == ExportFormat.PNG ? ExportFormat.WEBP : ExportFormat.PNG;
+            }
             case BUTTON_EXPORT_STRUCTURE -> {
                 if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
                     structureEnqueueRequested = true;
@@ -490,7 +496,7 @@ final class GuiParameterPanel {
 
     /** Publishes a new background. Only the background changes; the size and the camera keep their values. */
     private void applyBackground(BackgroundSettings background, String statusKey, String statusArgument) {
-        OutputSettings parsed = new OutputSettings(output.width, output.height, background);
+        OutputSettings parsed = new OutputSettings(output.width, output.height, background, output.fastStructureWebp);
         boolean changed = !sameOutput(output, parsed);
         output = parsed;
         syncBackgroundFields();
@@ -573,7 +579,8 @@ final class GuiParameterPanel {
         output = new OutputSettings(
             output.width,
             output.height,
-            GuiBackgroundDropdown.BuiltIn.TRANSPARENT.background());
+            GuiBackgroundDropdown.BuiltIn.TRANSPARENT.background(),
+            output.fastStructureWebp);
         syncBackgroundFields();
         changedWithoutFieldSync();
         status = I18n.format("gui.wikishot.background.reverted", preset.name);
@@ -659,6 +666,10 @@ final class GuiParameterPanel {
         imageFormat = value != null && value.isImage() ? value : ExportFormat.PNG;
     }
 
+    void setFastStructureWebp(boolean fast) {
+        output = output.withFastStructureWebp(fast);
+    }
+
     private boolean supportsStructureExport() {
         return module != null && module.supportsStructureExport();
     }
@@ -675,6 +686,15 @@ final class GuiParameterPanel {
 
     String tooltip(int mouseX, int mouseY) {
         if (module == null) return "";
+        if (supportsStructureExport() && formatButton.visible
+            && contains(
+                mouseX,
+                mouseY,
+                formatButton.xPosition,
+                formatButton.yPosition,
+                formatButton.xPosition + formatButton.width,
+                formatButton.yPosition + formatButton.height))
+            return I18n.format("gui.wikishot.webp_speed_hint");
         if (contains(
             mouseX,
             mouseY,
@@ -764,7 +784,7 @@ final class GuiParameterPanel {
         try {
             int width = Integer.parseInt(widthField.getText());
             int height = Integer.parseInt(heightField.getText());
-            OutputSettings parsed = new OutputSettings(width, height, output.background);
+            OutputSettings parsed = new OutputSettings(width, height, output.background, output.fastStructureWebp);
             if (!sameOutput(output, parsed)) {
                 output = parsed;
                 changedWithoutFieldSync();
@@ -859,7 +879,7 @@ final class GuiParameterPanel {
                 break;
             }
         }
-        output = new OutputSettings(next, next, output.background);
+        output = new OutputSettings(next, next, output.background, output.fastStructureWebp);
         syncFields();
         changedWithoutFieldSync();
     }

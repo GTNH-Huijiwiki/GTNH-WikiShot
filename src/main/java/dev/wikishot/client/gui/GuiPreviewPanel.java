@@ -2,20 +2,24 @@ package dev.wikishot.client.gui;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.Gui;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.client.resources.I18n;
+import net.minecraft.util.ResourceLocation;
 
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
 
+import dev.wikishot.WikiShot;
 import dev.wikishot.client.render.PreviewRenderTarget;
 
 /** Composites the persistent preview texture into the GUI without reading it back to the CPU. */
 final class GuiPreviewPanel {
 
-    private static final int CHECKER_SIZE = 8;
+    private static final ResourceLocation CHECKERBOARD = new ResourceLocation(
+        WikiShot.MODID,
+        "textures/gui/checkerboard.png");
+    private static final int CHECKER_PERIOD = 16;
     private final Minecraft minecraft;
     private int left;
     private int top;
@@ -67,8 +71,7 @@ final class GuiPreviewPanel {
         int imageHeight = imageDimensions[1];
         int imageLeft = left + (right - left - imageWidth) / 2;
         int imageTop = top + 8 + (availableHeight - imageHeight) / 2;
-        if (controller.transparent()) drawCheckerboard(imageLeft, imageTop, imageWidth, imageHeight);
-        drawTexture(target, imageLeft, imageTop, imageWidth, imageHeight);
+        drawTexture(target, imageLeft, imageTop, imageWidth, imageHeight, controller.transparent());
 
         String renderer = shortClassName(controller.rendererName());
         String details = I18n.format(
@@ -112,21 +115,8 @@ final class GuiPreviewPanel {
         font.drawString(text, x, y, color);
     }
 
-    private static void drawCheckerboard(int left, int top, int width, int height) {
-        for (int y = 0; y < height; y += CHECKER_SIZE) {
-            for (int x = 0; x < width; x += CHECKER_SIZE) {
-                boolean light = ((x / CHECKER_SIZE) + (y / CHECKER_SIZE)) % 2 == 0;
-                Gui.drawRect(
-                    left + x,
-                    top + y,
-                    left + Math.min(width, x + CHECKER_SIZE),
-                    top + Math.min(height, y + CHECKER_SIZE),
-                    light ? 0xFFB8B8B8 : 0xFF858585);
-            }
-        }
-    }
-
-    private static void drawTexture(PreviewRenderTarget target, int left, int top, int width, int height) {
+    private void drawTexture(PreviewRenderTarget target, int left, int top, int width, int height,
+        boolean checkerboard) {
         int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
         OpenGlHelper.setActiveTexture(OpenGlHelper.defaultTexUnit);
         GL11.glPushAttrib(GL11.GL_ALL_ATTRIB_BITS);
@@ -138,20 +128,37 @@ final class GuiPreviewPanel {
             OpenGlHelper
                 .glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
             GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
+            if (checkerboard) {
+                minecraft.getTextureManager()
+                    .bindTexture(CHECKERBOARD);
+                drawQuad(
+                    left,
+                    top,
+                    width,
+                    height,
+                    (double) width / CHECKER_PERIOD,
+                    0.0D,
+                    (double) height / CHECKER_PERIOD);
+            }
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, target.textureId());
             double maximumU = (double) target.width() / (double) target.textureWidth();
             double maximumV = (double) target.height() / (double) target.textureHeight();
-            Tessellator tessellator = Tessellator.instance;
-            tessellator.startDrawingQuads();
-            tessellator.addVertexWithUV(left, top + height, 0.0D, 0.0D, 0.0D);
-            tessellator.addVertexWithUV(left + width, top + height, 0.0D, maximumU, 0.0D);
-            tessellator.addVertexWithUV(left + width, top, 0.0D, maximumU, maximumV);
-            tessellator.addVertexWithUV(left, top, 0.0D, 0.0D, maximumV);
-            tessellator.draw();
+            drawQuad(left, top, width, height, maximumU, maximumV, 0.0D);
         } finally {
             GL11.glPopAttrib();
             OpenGlHelper.setActiveTexture(activeTexture);
         }
+    }
+
+    private static void drawQuad(int left, int top, int width, int height, double maximumU, double topV,
+        double bottomV) {
+        Tessellator tessellator = Tessellator.instance;
+        tessellator.startDrawingQuads();
+        tessellator.addVertexWithUV(left, top + height, 0.0D, 0.0D, bottomV);
+        tessellator.addVertexWithUV(left + width, top + height, 0.0D, maximumU, bottomV);
+        tessellator.addVertexWithUV(left + width, top, 0.0D, maximumU, topV);
+        tessellator.addVertexWithUV(left, top, 0.0D, 0.0D, topV);
+        tessellator.draw();
     }
 
     private static String shortClassName(String name) {

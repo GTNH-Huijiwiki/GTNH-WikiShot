@@ -13,6 +13,8 @@ import java.util.Map;
 
 import com.google.gson.Gson;
 
+import dev.wikishot.client.gui.contract.OutputSettings;
+
 /**
  * The job file of an unattended export run, as written by the user:
  *
@@ -63,6 +65,7 @@ public final class AutorunJob {
         private Float elevation;
         private Double scale;
         private Integer size;
+        private Boolean fastStructureWebp;
         private String suffix;
         private Map<String, String> parameters;
 
@@ -96,6 +99,10 @@ public final class AutorunJob {
 
         public int size() {
             return size == null ? 1024 : size.intValue();
+        }
+
+        public boolean fastStructureWebp() {
+            return fastStructureWebp == null ? OutputSettings.DEFAULT_FAST_STRUCTURE_WEBP : fastStructureWebp;
         }
 
         /** Appended to the exported file names, so two views of one subject stay distinguishable. */

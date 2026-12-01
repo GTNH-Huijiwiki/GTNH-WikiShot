@@ -29,6 +29,7 @@ final class ImageFileWriter {
     private static final int LOSSLESS_METHOD = 4;
     /** Five costs about the time four does and writes a little less; six takes ten times as long. */
     private static final int LOSSY_METHOD = 5;
+    private static final int FAST_LOSSY_METHOD = 2;
     /** A structure picture's quality, and what it falls back to when a very large picture is over the limit. */
     private static final float[] STRUCTURE_QUALITIES = { 0.9F, 0.85F, 0.8F, 0.7F, 0.6F };
 
@@ -56,10 +57,10 @@ final class ImageFileWriter {
      * Writes a picture of a block structure as lossy WebP, which is a fraction of the lossless size and hardly differs
      * to the eye. Transparency stays exact.
      */
-    static void writeStructureWebp(BufferedImage image, File output) throws IOException {
+    static void writeStructureWebp(BufferedImage image, File output, boolean fast) throws IOException {
         byte[] file = null;
         for (float quality : STRUCTURE_QUALITIES) {
-            file = lossyWebp(image, quality);
+            file = webpBytes(image, quality, fast ? FAST_LOSSY_METHOD : LOSSY_METHOD, 1);
             if (file.length <= AnimationBudget.MAX_BYTES) break;
         }
         Files.write(output.toPath(), file);
@@ -74,17 +75,18 @@ final class ImageFileWriter {
 
     /** One picture as a still lossless WebP file, for an animation to take its image chunk from. */
     static byte[] losslessWebp(BufferedImage image) throws IOException {
-        return webpBytes(image, -1.0F);
+        return webpBytes(image, -1.0F, LOSSLESS_METHOD, 0);
     }
 
     /** The same, lossy at {@code quality} between 0 and 1. The alpha channel stays exact. */
     static byte[] lossyWebp(BufferedImage image, float quality) throws IOException {
-        return webpBytes(image, quality);
+        return webpBytes(image, quality, LOSSY_METHOD, 0);
     }
 
-    private static byte[] webpBytes(BufferedImage image, float quality) throws IOException {
+    private static byte[] webpBytes(BufferedImage image, float quality, int method, int threadLevel)
+        throws IOException {
         try {
-            return WebP.bytes(image, quality);
+            return WebP.bytes(image, quality, method, threadLevel);
         } catch (LinkageError unavailable) {
             throw new IOException(
                 "WebP export is unavailable on this runtime (needs Java 11+ and Kotlin stdlib)",
@@ -105,22 +107,23 @@ final class ImageFileWriter {
             verify(image, output);
         }
 
-        static byte[] bytes(BufferedImage image, float quality) throws IOException {
+        static byte[] bytes(BufferedImage image, float quality, int method, int threadLevel) throws IOException {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (ImageOutputStream stream = new MemoryCacheImageOutputStream(bytes)) {
-                write(image, stream, quality);
+                write(image, stream, quality, method, threadLevel);
             }
             return bytes.toByteArray();
         }
 
         private static void write(BufferedImage image, File output) throws IOException {
             try (ImageOutputStream stream = ImageIO.createImageOutputStream(output)) {
-                write(image, stream, -1.0F);
+                write(image, stream, -1.0F, LOSSLESS_METHOD, 0);
             }
         }
 
         /** @param quality the lossy quality, or a negative number for lossless */
-        private static void write(BufferedImage image, ImageOutputStream stream, float quality) throws IOException {
+        private static void write(BufferedImage image, ImageOutputStream stream, float quality, int method,
+            int threadLevel) throws IOException {
             // The service provider is created directly: the game's class loader does not reliably let ImageIO find
             // plugins on its own.
             ImageWriter writer = new WebPImageWriterSpi().createWriterInstance(null);
@@ -130,8 +133,8 @@ final class ImageFileWriter {
                 boolean lossless = quality < 0.0F;
                 parameters.setCompressionType((lossless ? CompressionType.Lossless : CompressionType.Lossy).name());
                 parameters.setCompressionQuality(lossless ? 0.8F : quality);
-                parameters.setMethod(lossless ? LOSSLESS_METHOD : LOSSY_METHOD);
-                parameters.setThreadLevel(0);
+                parameters.setMethod(method);
+                parameters.setThreadLevel(threadLevel);
                 // Lossless alone may still rewrite the colour of fully transparent pixels.
                 if (lossless) parameters.setExact(true);
                 // Keeps the hard colour edges of block textures from smearing in lossy frames.

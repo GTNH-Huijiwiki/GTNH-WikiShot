@@ -159,7 +159,11 @@ public final class AutorunController {
             .select(module.snapshotSubjects().entries, entry.selection());
         if (subjects.isEmpty()) throw new IllegalArgumentException("Selection matched no subjects");
         CameraInteractionState camera = camera(module.defaultCamera(), entry);
-        OutputSettings output = new OutputSettings(entry.size(), entry.size(), BackgroundSettings.transparent());
+        OutputSettings output = new OutputSettings(
+            entry.size(),
+            entry.size(),
+            BackgroundSettings.transparent(),
+            entry.fastStructureWebp());
         for (RenderSubjectDescriptor subject : subjects) {
             Map<String, String> parameters = parameters(module, subject.id, entry.parameters());
             for (ExportFormat each : formats) {

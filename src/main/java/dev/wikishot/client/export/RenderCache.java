@@ -20,6 +20,7 @@ import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ModContainer;
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
+import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 
 /**
@@ -62,6 +63,8 @@ final class RenderCache {
             .append('\n')
             .append(new TreeMap<>(request.subjectParameters))
             .append('\n');
+        if (request.format != ExportFormat.PNG && request.output.fastStructureWebp)
+            text.append("fast-structure-webp\n");
         CameraInteractionState camera = request.camera;
         for (Object value : new Object[] { camera.projection, camera.azimuth, camera.elevation, camera.roll,
             camera.orthographicScale, camera.perspectiveDistanceScale, camera.fieldOfView, camera.targetOffsetX,
@@ -97,6 +100,7 @@ final class RenderCache {
         for (File file : stored) {
             if (!file.getName()
                 .startsWith(MARKER) || file.equals(main)) continue;
+            // A cached scene must replace its same-name cover just as a freshly rendered scene does.
             Files.copy(
                 file.toPath(),
                 new File(
