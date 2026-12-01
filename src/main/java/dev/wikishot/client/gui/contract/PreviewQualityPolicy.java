@@ -32,7 +32,7 @@ public final class PreviewQualityPolicy {
     }
 
     public static PreviewQualityPolicy balanced() {
-        return new PreviewQualityPolicy(512, 15, 50, 16.0D, true);
+        return new PreviewQualityPolicy(512, 60, 50, 16.0D, true);
     }
 
     public int previewWidth(OutputSettings output) {

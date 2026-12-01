@@ -3,6 +3,7 @@ package dev.wikishot.client.module;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -188,6 +189,20 @@ final class SyntheticBlockScene implements BlockScene {
     public Block block(int x, int y, int z) {
         Block block = blocks.get(new BlockPosition(x, y, z));
         return block == null ? Blocks.air : block;
+    }
+
+    @Override
+    public List<BlockPosition> previewPositions() {
+        List<BlockPosition> positions = new ArrayList<>();
+        for (Map.Entry<BlockPosition, Block> entry : blocks.entrySet()) {
+            Block block = entry.getValue();
+            if (containsContent(entry.getKey()) && block != null && block != Blocks.air) positions.add(entry.getKey());
+        }
+        positions.sort(
+            Comparator.comparingInt((BlockPosition p) -> p.y)
+                .thenComparingInt(p -> p.z)
+                .thenComparingInt(p -> p.x));
+        return positions;
     }
 
     @Override

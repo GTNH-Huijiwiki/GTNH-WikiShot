@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.world.World;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.export.ExportResult;
@@ -35,11 +36,11 @@ final class GuiPreviewController implements AutoCloseable {
 
     private static final PreviewQualityPolicy DEFAULT_QUALITY = PreviewQualityPolicy.balanced();
     private static final int DEFAULT_LONG_EDGE = 512;
-    private static final int INTERACTIVE_FPS = 15;
     private static final int SLOW_FRAME_THRESHOLD = 3;
 
     private final PreviewRenderTarget target = new PreviewRenderTarget();
     private final SilhouetteCameraCalibrator calibrator = new SilhouetteCameraCalibrator();
+    private final SilhouetteCameraCalibrator exportCalibrator = new SilhouetteCameraCalibrator();
     private final ExportService exportService = new ExportService(Minecraft.getMinecraft());
     private State state = State.IDLE;
     private RenderModule module;
@@ -49,33 +50,41 @@ final class GuiPreviewController implements AutoCloseable {
     private CameraState resolvedCamera;
     private long revision;
     private long inputRevision = Long.MIN_VALUE;
+    private long atlasRevision = Long.MIN_VALUE;
+    private World sessionWorld;
     private long renderNanos;
     private String errorSummary = "";
     private boolean allowSilhouetteProbe;
     private int adaptiveLongEdge = DEFAULT_LONG_EDGE;
     private int consecutiveSlowFrames;
-    private long lastPreviewStartedNanos;
+    private long nextInteractiveFrameNanos;
     private File lastExportOutput;
 
     void synchronize(RenderModule selectedModule, RenderSubjectDescriptor selectedSubject,
         dev.wikishot.client.gui.contract.CameraInteractionState camera, OutputSettings output, long settingsRevision,
         boolean allowSilhouetteProbe) {
         if (state == State.CLOSED) return;
-        String oldModule = module == null ? "" : module.descriptor().id;
         String oldSubject = subject == null ? "" : subject.id;
-        String newModule = selectedModule == null ? "" : selectedModule.descriptor().id;
         String newSubject = selectedSubject == null ? "" : selectedSubject.id;
         long oldContentRevision = subject == null ? -1L : subject.contentRevision;
         long newContentRevision = selectedSubject == null ? -1L : selectedSubject.contentRevision;
-        boolean selectionChanged = !oldModule.equals(newModule) || !oldSubject.equals(newSubject)
-            || oldContentRevision != newContentRevision;
+        long currentAtlas = WikiShotGuiController.INSTANCE.atlasRevision();
+        World currentWorld = Minecraft.getMinecraft().theWorld;
+        boolean selectionChanged = module != selectedModule || !oldSubject.equals(newSubject)
+            || oldContentRevision != newContentRevision
+            || atlasRevision != currentAtlas
+            || sessionWorld != currentWorld;
         if (!selectionChanged && inputRevision == settingsRevision) return;
 
         if (selectionChanged) {
+            atlasRevision = currentAtlas;
+            sessionWorld = currentWorld;
             closeSession();
             calibrator.clear();
+            exportCalibrator.clear();
             adaptiveLongEdge = DEFAULT_LONG_EDGE;
             consecutiveSlowFrames = 0;
+            nextInteractiveFrameNanos = 0L;
         }
         module = selectedModule;
         subject = selectedSubject;
@@ -85,14 +94,14 @@ final class GuiPreviewController implements AutoCloseable {
         resolvedCamera = null;
         renderNanos = 0L;
         revision++;
-        if (module == null || subject == null) {
+        if (module == null || subject == null || currentWorld == null) {
             request = null;
             state = State.IDLE;
             return;
         }
         request = new PreviewRequest(revision, module.descriptor().id, subject.id, camera, output, qualityPolicy());
         state = State.PENDING;
-        WikiShot.LOG.info(
+        if (allowSilhouetteProbe) WikiShot.LOG.info(
             "Preview queued: module={}, subject={}, subjectContentRevision={}, revision={}, quality={}x{}",
             request.moduleId,
             request.subjectId,
@@ -105,9 +114,14 @@ final class GuiPreviewController implements AutoCloseable {
     void renderPending() {
         if (state != State.PENDING || request == null) return;
         long now = System.nanoTime();
-        if (!allowSilhouetteProbe && lastPreviewStartedNanos != 0L
-            && now - lastPreviewStartedNanos < 1_000_000_000L / INTERACTIVE_FPS) return;
-        lastPreviewStartedNanos = now;
+        long interval = 1_000_000_000L / request.quality.interactiveFramesPerSecond;
+        if (!allowSilhouetteProbe && nextInteractiveFrameNanos != 0L
+            && now - nextInteractiveFrameNanos < -Math.min(interval / 8L, 1_000_000L)) return;
+        // Keep the refresh cadence through ordinary vsync jitter. After a pause, paint the newest input once.
+        if (allowSilhouetteProbe || nextInteractiveFrameNanos == 0L || now - nextInteractiveFrameNanos >= interval) {
+            nextInteractiveFrameNanos = now;
+        }
+        nextInteractiveFrameNanos += interval;
         long activeRevision = request.revision;
         long prepareStarted = System.nanoTime();
         try {
@@ -116,7 +130,8 @@ final class GuiPreviewController implements AutoCloseable {
                 Long.toString(activeRevision),
                 "preview",
                 request.renderWidth(),
-                request.renderHeight());
+                request.renderHeight(),
+                allowSilhouetteProbe);
             if (session == null) session = module.openSession(request.subjectId);
             SilhouetteCameraCalibrator.Calibration calibration = calibrator.resolve(
                 request.moduleId,
@@ -126,7 +141,8 @@ final class GuiPreviewController implements AutoCloseable {
                 request.output.width,
                 request.output.height,
                 activeRevision,
-                allowSilhouetteProbe);
+                allowSilhouetteProbe,
+                session::renderPreview);
             resolvedCamera = calibration
                 .apply(session.resolveCamera(request.camera, request.renderWidth(), request.renderHeight()))
                 .withScreenOffset(request.camera.screenOffsetX, request.camera.screenOffsetY);
@@ -140,13 +156,13 @@ final class GuiPreviewController implements AutoCloseable {
                 background.clearBlue(),
                 background.clearAlpha(),
                 resolvedCamera,
-                session::render,
+                session::renderPreview,
                 request.moduleId,
                 request.subjectId,
                 activeRevision);
             state = State.READY;
             observeRenderCost(request, renderNanos);
-            WikiShot.LOG.info(
+            if (allowSilhouetteProbe) WikiShot.LOG.info(
                 // The screen offsets earn their place here: they are the only camera term that can move the whole
                 // subject out of frame while yaw, pitch and zoom stay put, so a log without them cannot tell
                 // "framed nothing" apart from "rendered nothing".
@@ -197,7 +213,7 @@ final class GuiPreviewController implements AutoCloseable {
         boolean sameContent = module == exportModule && subject != null
             && subject.id.equals(request.subjectId)
             && subject.contentRevision == capturedSubject.contentRevision;
-        SilhouetteCameraCalibrator framing = sameContent ? calibrator : new SilhouetteCameraCalibrator();
+        SilhouetteCameraCalibrator framing = sameContent ? exportCalibrator : new SilhouetteCameraCalibrator();
         String status = "";
         for (ExportRequest variant : variants) {
             boolean borrow = sameContent && variant.subjectParameters.equals(request.subjectParameters);
@@ -262,6 +278,7 @@ final class GuiPreviewController implements AutoCloseable {
         if (state == State.CLOSED) return;
         closeSession();
         calibrator.clear();
+        exportCalibrator.clear();
         target.close();
         state = State.CLOSED;
         WikiShot.LOG.info("GUI preview resources released");

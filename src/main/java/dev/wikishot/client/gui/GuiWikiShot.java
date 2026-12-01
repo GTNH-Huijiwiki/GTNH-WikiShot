@@ -250,6 +250,7 @@ public final class GuiWikiShot extends GuiScreen {
         preferences.observe(module.descriptor().id, subject == null ? "" : subject.id);
         previewController
             .synchronize(module, subject, camera, parameterPanel.output(), parameterPanel.revision(), !cameraDragging);
+        previewController.renderPending();
         previewPanel.draw(previewController);
         parameterPanel.draw();
         if (debugOpen && !batchPanel.isExpanded()) debugPanel.draw(module, subject, camera, previewController);
@@ -285,7 +286,6 @@ public final class GuiWikiShot extends GuiScreen {
         super.drawScreen(mouseX, mouseY, partialTicks);
         List<String> tooltip = tooltip(mouseX, mouseY);
         if (!tooltip.isEmpty()) drawHoveringText(tooltip, mouseX, mouseY, fontRendererObj);
-        previewController.renderPending();
         while (!pendingExports.isEmpty()) pendingExports.removeFirst()
             .run();
     }

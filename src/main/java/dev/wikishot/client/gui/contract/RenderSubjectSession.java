@@ -16,6 +16,11 @@ public interface RenderSubjectSession extends AutoCloseable {
 
     void render() throws Exception;
 
+    /** Draws a live preview or its framing probe. An immutable scene can retain camera-independent geometry here. */
+    default void renderPreview() throws Exception {
+        render();
+    }
+
     /** Optional read-only technical details for the GUI debug drawer. */
     default List<String> debugLines() {
         return Collections.emptyList();

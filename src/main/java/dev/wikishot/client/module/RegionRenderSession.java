@@ -15,6 +15,7 @@ import java.util.Set;
 import net.minecraft.block.Block;
 import net.minecraft.block.material.Material;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.EntityRenderer;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.RenderBlocks;
 import net.minecraft.client.renderer.RenderHelper;
@@ -93,6 +94,9 @@ final class RegionRenderSession implements RenderSubjectSession {
     /** Camera position expressed in region-local model space; the origin used to sort translucent quads. */
     private double[] cameraModelSpace = { 0.0D, 0.0D, 0.0D };
     private long lastRenderNanos;
+    private PreviewBlockGeometry previewGeometry;
+    private int previewAmbientOcclusion;
+    private boolean previewAnaglyph;
     private boolean closed;
 
     RegionRenderSession(Minecraft minecraft, BlockScene scene, RegionLightingProfile lighting) {
@@ -307,6 +311,24 @@ final class RegionRenderSession implements RenderSubjectSession {
 
     @Override
     public void render() {
+        render(null);
+    }
+
+    @Override
+    public void renderPreview() {
+        ensureOpen();
+        int ao = lighting.forceSmoothAmbientOcclusion ? 2 : minecraft.gameSettings.ambientOcclusion;
+        boolean anaglyph = EntityRenderer.anaglyphEnable;
+        if (previewGeometry == null || previewAmbientOcclusion != ao || previewAnaglyph != anaglyph) {
+            if (previewGeometry != null) previewGeometry.close();
+            previewGeometry = new PreviewBlockGeometry(scene, blockAccess);
+            previewAmbientOcclusion = ao;
+            previewAnaglyph = anaglyph;
+        }
+        render(previewGeometry);
+    }
+
+    private void render(PreviewBlockGeometry preview) {
         ensureOpen();
         int previousRenderPass = MinecraftForgeClient.getRenderPass();
         int previousWorldRenderPass = ForgeHooksClient.getWorldRenderPass();
@@ -333,7 +355,7 @@ final class RegionRenderSession implements RenderSubjectSession {
             ForgeHooksClient.setWorldRendererRB(renderer);
             FloatBuffer modelView = captureModelView();
             cameraModelSpace = cameraPositionInModelSpace(modelView);
-            List<TranslucentBlock> translucentBlocks = collectTranslucentBlocks(modelView);
+            List<TranslucentBlock> translucentBlocks = collectTranslucentBlocks(modelView, preview);
             List<TileEntityDepth> sortedTileEntities = sortTileEntities(modelView);
             lastTileEntitiesEligible = 0;
             lastTranslucentQuads = 0;
@@ -346,7 +368,16 @@ final class RegionRenderSession implements RenderSubjectSession {
             // any translucent colour is blended, pass 1 inside the translucent window.
             drawOrder.reset();
             drawOrder.begin(RegionDrawOrder.Stage.OPAQUE_BLOCKS);
-            int opaqueRendered = renderBlockPass(renderer, 0);
+            RegionForgeRenderPass.set(0);
+            int opaqueRendered = preview == null ? renderOpaqueBlocks(renderer, null)
+                : preview.renderOpaque((positions, access) -> {
+                    renderer.blockAccess = access;
+                    try {
+                        return renderOpaqueBlocks(renderer, positions);
+                    } finally {
+                        renderer.blockAccess = blockAccess;
+                    }
+                });
             drawOrder.begin(RegionDrawOrder.Stage.TILE_ENTITIES_PASS_0);
             int tileEntitiesRendered = renderTileEntities(sortedTileEntities, modelView, 0);
             drawOrder.begin(RegionDrawOrder.Stage.ENTITIES_PASS_0);
@@ -365,49 +396,51 @@ final class RegionRenderSession implements RenderSubjectSession {
             drawOrder.begin(RegionDrawOrder.Stage.FILL_LIGHT);
             applyFillLight(lighting.fillLight);
             lastRenderNanos = System.nanoTime() - started;
-            WikiShot.LOG.debug(
-                "Region render complete: subject={}, opaque={}, translucent={}, tileEntities={}, "
-                    + "tileEntitySkipped={}, sceneTiles={}, lighting={}, skyLevel={}, blockLevel={}, fillLight={}, "
-                    + "renderMs={}",
-                subjectId(),
-                opaqueRendered,
-                translucentRendered,
-                tileEntitiesRendered,
-                lastTileEntitiesEligible - tileEntitiesRendered,
-                tileEntities.size(),
-                lighting.id,
-                lighting.skyLevel,
-                lighting.blockLevel,
-                lighting.fillLight,
-                millis(lastRenderNanos));
-            if (!entities.isEmpty() || entityRestoreFailures > 0) {
+            if (WikiShot.LOG.isDebugEnabled()) {
                 WikiShot.LOG.debug(
-                    "Region entity render: subject={}, sceneEntities={}, restored={}, "
-                        + "pass0Eligible={}, pass0Rendered={}, pass1Eligible={}, pass1Rendered={}, "
-                        + "restoreFailures={}, renderFailures={}",
+                    "Region render complete: subject={}, opaque={}, translucent={}, tileEntities={}, "
+                        + "tileEntitySkipped={}, sceneTiles={}, lighting={}, skyLevel={}, blockLevel={}, fillLight={}, "
+                        + "renderMs={}",
                     subjectId(),
-                    scene.entities()
-                        .size(),
-                    entities.size(),
-                    lastEntitiesEligible[0],
-                    lastEntitiesRendered[0],
-                    lastEntitiesEligible[1],
-                    lastEntitiesRendered[1],
-                    entityRestoreFailures,
-                    lastEntityRenderFailures);
+                    opaqueRendered,
+                    translucentRendered,
+                    tileEntitiesRendered,
+                    lastTileEntitiesEligible - tileEntitiesRendered,
+                    tileEntities.size(),
+                    lighting.id,
+                    lighting.skyLevel,
+                    lighting.blockLevel,
+                    lighting.fillLight,
+                    millis(lastRenderNanos));
+                if (!entities.isEmpty() || entityRestoreFailures > 0) {
+                    WikiShot.LOG.debug(
+                        "Region entity render: subject={}, sceneEntities={}, restored={}, "
+                            + "pass0Eligible={}, pass0Rendered={}, pass1Eligible={}, pass1Rendered={}, "
+                            + "restoreFailures={}, renderFailures={}",
+                        subjectId(),
+                        scene.entities()
+                            .size(),
+                        entities.size(),
+                        lastEntitiesEligible[0],
+                        lastEntitiesRendered[0],
+                        lastEntitiesEligible[1],
+                        lastEntitiesRendered[1],
+                        entityRestoreFailures,
+                        lastEntityRenderFailures);
+                }
+                WikiShot.LOG.debug(
+                    "Region translucent detail: subject={}, blocks={}, quads={}, multiQuadBlocks={}, "
+                        + "maxQuadsPerBlock={}, culledInteriorFaces={}, cameraModelSpace=({},{},{})",
+                    subjectId(),
+                    translucentBlocks.size(),
+                    lastTranslucentQuads,
+                    lastMultiQuadBlocks,
+                    lastMaxQuadsPerBlock,
+                    lastCulledInteriorFaces,
+                    decimal(cameraModelSpace[0]),
+                    decimal(cameraModelSpace[1]),
+                    decimal(cameraModelSpace[2]));
             }
-            WikiShot.LOG.debug(
-                "Region translucent detail: subject={}, blocks={}, quads={}, multiQuadBlocks={}, "
-                    + "maxQuadsPerBlock={}, culledInteriorFaces={}, cameraModelSpace=({},{},{})",
-                subjectId(),
-                translucentBlocks.size(),
-                lastTranslucentQuads,
-                lastMultiQuadBlocks,
-                lastMaxQuadsPerBlock,
-                lastCulledInteriorFaces,
-                decimal(cameraModelSpace[0]),
-                decimal(cameraModelSpace[1]),
-                decimal(cameraModelSpace[2]));
         } finally {
             minecraft.gameSettings.ambientOcclusion = previousAmbientOcclusion;
             renderer.renderAllFaces = false;
@@ -420,6 +453,7 @@ final class RegionRenderSession implements RenderSubjectSession {
     @Override
     public void close() {
         closed = true;
+        if (previewGeometry != null) previewGeometry.close();
         warnedEmptyRenderers.clear();
         tileEntityFailures.clear();
         entityFailures.clear();
@@ -451,32 +485,24 @@ final class RegionRenderSession implements RenderSubjectSession {
      * themselves.
      * </p>
      */
-    private int renderBlockPass(RenderBlocks renderer, int pass) {
+    private int renderOpaqueBlocks(RenderBlocks renderer, List<BlockPosition> positions) {
         Tessellator tessellator = Tessellator.instance;
         boolean drawing = false;
         Throwable renderFailure = null;
         int rendered = 0;
         try {
-            RegionForgeRenderPass.set(pass);
             tessellator.startDrawingQuads();
             drawing = true;
             tessellator.setTranslation(-scene.contentMinimumX(), -scene.contentMinimumY(), -scene.contentMinimumZ());
-            for (int y = scene.contentMinimumY(); y <= scene.contentMaximumY(); y++) {
-                for (int z = scene.contentMinimumZ(); z <= scene.contentMaximumZ(); z++) {
-                    for (int x = scene.contentMinimumX(); x <= scene.contentMaximumX(); x++) {
-                        Block block = blockAccess.getBlock(x, y, z);
-                        int metadata = blockAccess.getBlockMetadata(x, y, z);
-                        try {
-                            if (block == null || block.getMaterial() == Material.air
-                                || blockAccess.isAirBlock(x, y, z)) {
-                                continue;
-                            }
-                            if (!block.canRenderInPass(pass)) continue;
-                            if (renderer.renderBlockByRenderType(block, x, y, z)) rendered++;
-                            else warnEmptyRenderer(block, metadata, x, y, z, pass);
-                        } catch (RuntimeException | LinkageError failure) {
-                            logBlockFailure(block, metadata, x, y, z, pass, failure);
-                            throw failure;
+            if (positions != null) {
+                for (BlockPosition p : positions) {
+                    if (renderOpaqueBlock(renderer, p.x, p.y, p.z)) rendered++;
+                }
+            } else {
+                for (int y = scene.contentMinimumY(); y <= scene.contentMaximumY(); y++) {
+                    for (int z = scene.contentMinimumZ(); z <= scene.contentMaximumZ(); z++) {
+                        for (int x = scene.contentMinimumX(); x <= scene.contentMaximumX(); x++) {
+                            if (renderOpaqueBlock(renderer, x, y, z)) rendered++;
                         }
                     }
                 }
@@ -499,6 +525,21 @@ final class RegionRenderSession implements RenderSubjectSession {
                         .error("Region Tessellator cleanup failed after a block renderer exception", cleanupFailure);
                 }
             }
+        }
+    }
+
+    private boolean renderOpaqueBlock(RenderBlocks renderer, int x, int y, int z) {
+        Block block = blockAccess.getBlock(x, y, z);
+        try {
+            if (block == null || block.getMaterial() == Material.air
+                || blockAccess.isAirBlock(x, y, z)
+                || !block.canRenderInPass(0)) return false;
+            if (renderer.renderBlockByRenderType(block, x, y, z)) return true;
+            warnEmptyRenderer(block, blockAccess.getBlockMetadata(x, y, z), x, y, z, 0);
+            return false;
+        } catch (RuntimeException | LinkageError failure) {
+            logBlockFailure(block, blockAccess.getBlockMetadata(x, y, z), x, y, z, 0, failure);
+            throw failure;
         }
     }
 
@@ -577,33 +618,40 @@ final class RegionRenderSession implements RenderSubjectSession {
         }
     }
 
-    private List<TranslucentBlock> collectTranslucentBlocks(FloatBuffer modelView) {
+    private List<TranslucentBlock> collectTranslucentBlocks(FloatBuffer modelView, PreviewBlockGeometry preview) {
         List<TranslucentBlock> blocks = new ArrayList<>();
-        int culledInteriorFaces = 0;
+        lastCulledInteriorFaces = 0;
         RegionForgeRenderPass.set(1);
-        for (int y = scene.contentMinimumY(); y <= scene.contentMaximumY(); y++) {
-            for (int z = scene.contentMinimumZ(); z <= scene.contentMaximumZ(); z++) {
-                for (int x = scene.contentMinimumX(); x <= scene.contentMaximumX(); x++) {
-                    Block block = blockAccess.getBlock(x, y, z);
-                    if (block == null || block.getMaterial() == Material.air
-                        || blockAccess.isAirBlock(x, y, z)
-                        || !block.canRenderInPass(1)) {
-                        continue;
+        if (preview != null) {
+            for (BlockPosition p : preview.passOneCandidates) {
+                addTranslucentBlock(blocks, modelView, p.x, p.y, p.z);
+            }
+        } else {
+            for (int y = scene.contentMinimumY(); y <= scene.contentMaximumY(); y++) {
+                for (int z = scene.contentMinimumZ(); z <= scene.contentMaximumZ(); z++) {
+                    for (int x = scene.contentMinimumX(); x <= scene.contentMaximumX(); x++) {
+                        addTranslucentBlock(blocks, modelView, x, y, z);
                     }
-                    double localX = x - scene.contentMinimumX() + 0.5D;
-                    double localY = y - scene.contentMinimumY() + 0.5D;
-                    double localZ = z - scene.contentMinimumZ() + 0.5D;
-                    double eyeZ = modelView.get(2) * localX + modelView.get(6) * localY
-                        + modelView.get(10) * localZ
-                        + modelView.get(14);
-                    blocks.add(new TranslucentBlock(x, y, z, eyeZ));
-                    culledInteriorFaces += countCulledInteriorFaces(block, x, y, z);
                 }
             }
         }
         Collections.sort(blocks, TranslucentBlock.BACK_TO_FRONT);
-        lastCulledInteriorFaces = culledInteriorFaces;
         return blocks;
+    }
+
+    private void addTranslucentBlock(List<TranslucentBlock> blocks, FloatBuffer modelView, int x, int y, int z) {
+        Block block = blockAccess.getBlock(x, y, z);
+        if (block == null || block.getMaterial() == Material.air
+            || blockAccess.isAirBlock(x, y, z)
+            || !block.canRenderInPass(1)) return;
+        double localX = x - scene.contentMinimumX() + 0.5D;
+        double localY = y - scene.contentMinimumY() + 0.5D;
+        double localZ = z - scene.contentMinimumZ() + 0.5D;
+        double eyeZ = modelView.get(2) * localX + modelView.get(6) * localY
+            + modelView.get(10) * localZ
+            + modelView.get(14);
+        blocks.add(new TranslucentBlock(x, y, z, eyeZ));
+        lastCulledInteriorFaces += countCulledInteriorFaces(block, x, y, z);
     }
 
     /**

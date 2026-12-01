@@ -38,6 +38,7 @@ public class ClientProxy extends CommonProxy {
             .bus()
             .register(RegionSelectionLifecycle.INSTANCE);
         MinecraftForge.EVENT_BUS.register(SelectionWandMouseHandler.INSTANCE);
+        MinecraftForge.EVENT_BUS.register(WikiShotGuiController.INSTANCE);
         AutorunController autorun = AutorunController.fromSystemProperty();
         if (autorun != null) {
             FMLCommonHandler.instance()

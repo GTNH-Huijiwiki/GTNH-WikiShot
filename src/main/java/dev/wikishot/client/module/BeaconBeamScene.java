@@ -8,6 +8,7 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.biome.BiomeGenBase;
 
 import dev.wikishot.client.render.Bounds3d;
+import dev.wikishot.selection.BlockPosition;
 
 /**
  * A {@link BlockScene} that adds exactly two things to the scene it wraps: a fixed total world time, and a
@@ -89,6 +90,11 @@ final class BeaconBeamScene implements BlockScene {
     @Override
     public Block block(int x, int y, int z) {
         return delegate.block(x, y, z);
+    }
+
+    @Override
+    public List<BlockPosition> previewPositions() {
+        return delegate.previewPositions();
     }
 
     @Override

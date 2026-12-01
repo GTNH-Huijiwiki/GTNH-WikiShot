@@ -27,8 +27,8 @@ public final class OffscreenRenderer {
         }
     }
 
-    private static Result renderFrame(OffscreenRenderRequest request, RenderCallback callback, Frames frames)
-        throws Exception {
+    private static Result renderFrame(OffscreenRenderRequest request, RenderCallback callback, Frames frames,
+        boolean convertImage) throws Exception {
         int renderWidth = Math.multiplyExact(request.width, request.samples);
         int renderHeight = Math.multiplyExact(request.height, request.samples);
         // Includes the direct buffer required if the GPU resolve is unavailable.
@@ -79,8 +79,11 @@ public final class OffscreenRenderer {
             readbackNanos = System.nanoTime() - readbackStarted;
 
             long conversionStarted = System.nanoTime();
-            image = resolved ? RenderedImage.fromResolved(frames.pixels, request.width, request.height)
-                : RenderedImage.fromSamples(frames.pixels, request.width, request.height, request.samples);
+            image = null;
+            if (convertImage) {
+                image = resolved ? RenderedImage.fromResolved(frames.pixels, request.width, request.height)
+                    : RenderedImage.fromSamples(frames.pixels, request.width, request.height, request.samples);
+            }
             conversionNanos = System.nanoTime() - conversionStarted;
         } finally {
             try {
@@ -111,7 +114,14 @@ public final class OffscreenRenderer {
         private boolean gpuUnavailable;
 
         public Result render(OffscreenRenderRequest request, RenderCallback callback) throws Exception {
-            return renderFrame(request, callback, this);
+            return renderFrame(request, callback, this, true);
+        }
+
+        /** Bottom-up premultiplied ARGB for one silhouette probe. The next read reuses its storage. */
+        public IntBuffer renderProbe(OffscreenRenderRequest request, RenderCallback callback) throws Exception {
+            if (request.samples != 1) throw new IllegalArgumentException("A silhouette probe requires one sample");
+            renderFrame(request, callback, this, false);
+            return pixels.asReadOnlyBuffer();
         }
 
         private boolean readResolved(Framebuffer source, int width, int height) {

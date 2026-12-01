@@ -1,12 +1,15 @@
 package dev.wikishot.client.module;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import net.minecraft.block.Block;
+import net.minecraft.init.Blocks;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.biome.BiomeGenBase;
 
 import dev.wikishot.client.render.Bounds3d;
+import dev.wikishot.selection.BlockPosition;
 
 /**
  * The immutable block data a single render session draws.
@@ -51,6 +54,20 @@ interface BlockScene {
     int contentMaximumZ();
 
     Block block(int x, int y, int z);
+
+    /** Nonempty candidates in native draw order. World-dependent air and pass hooks still run before drawing. */
+    default List<BlockPosition> previewPositions() {
+        List<BlockPosition> positions = new ArrayList<>();
+        for (int y = contentMinimumY(); y <= contentMaximumY(); y++) {
+            for (int z = contentMinimumZ(); z <= contentMaximumZ(); z++) {
+                for (int x = contentMinimumX(); x <= contentMaximumX(); x++) {
+                    Block candidate = block(x, y, z);
+                    if (candidate != null && candidate != Blocks.air) positions.add(new BlockPosition(x, y, z));
+                }
+            }
+        }
+        return positions;
+    }
 
     int metadata(int x, int y, int z);
 

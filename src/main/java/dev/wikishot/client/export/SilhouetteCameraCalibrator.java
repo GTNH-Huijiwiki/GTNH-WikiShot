@@ -1,5 +1,6 @@
 package dev.wikishot.client.export;
 
+import java.nio.IntBuffer;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -10,7 +11,7 @@ import dev.wikishot.client.gui.contract.RenderSubjectSession;
 import dev.wikishot.client.render.CameraState;
 import dev.wikishot.client.render.OffscreenRenderRequest;
 import dev.wikishot.client.render.OffscreenRenderer;
-import dev.wikishot.client.render.RenderedImage;
+import dev.wikishot.client.render.RenderCallback;
 
 /** Corrects collision-box framing using the native renderer's measured alpha silhouette. */
 public final class SilhouetteCameraCalibrator {
@@ -23,6 +24,21 @@ public final class SilhouetteCameraCalibrator {
 
     public Calibration resolve(String moduleId, String subjectId, RenderSubjectSession session,
         CameraInteractionState requested, int outputWidth, int outputHeight, long revision, boolean allowProbe) {
+        return resolve(
+            moduleId,
+            subjectId,
+            session,
+            requested,
+            outputWidth,
+            outputHeight,
+            revision,
+            allowProbe,
+            session::render);
+    }
+
+    public Calibration resolve(String moduleId, String subjectId, RenderSubjectSession session,
+        CameraInteractionState requested, int outputWidth, int outputHeight, long revision, boolean allowProbe,
+        RenderCallback draw) {
         Key key = new Key(moduleId, subjectId, requested, outputWidth, outputHeight);
         Calibration existing = cache.get(key);
         if (existing != null) return existing;
@@ -35,7 +51,8 @@ public final class SilhouetteCameraCalibrator {
                 requested,
                 outputWidth,
                 outputHeight,
-                revision);
+                revision,
+                draw);
             cache.put(key, measured);
             return measured;
         } catch (VirtualMachineError fatal) {
@@ -57,23 +74,26 @@ public final class SilhouetteCameraCalibrator {
     }
 
     private Calibration calibrate(String moduleId, String subjectId, RenderSubjectSession session,
-        CameraInteractionState requested, int outputWidth, int outputHeight, long revision) throws Exception {
+        CameraInteractionState requested, int outputWidth, int outputHeight, long revision, RenderCallback draw)
+        throws Exception {
         int[] probeSize = probeSize(outputWidth, outputHeight);
         CameraInteractionState neutral = neutralCamera(requested);
         CameraState baseline = session.resolveCamera(neutral, probeSize[0], probeSize[1]);
         CameraState adjusted = baseline;
         int completedPasses = 0;
         Silhouette last = null;
-        for (int pass = 0; pass < MAX_PASSES; pass++) {
-            String runId = revision + "-" + pass;
-            OffscreenRenderer.Result rendered = new OffscreenRenderer().render(
-                new OffscreenRenderRequest(probeSize[0], probeSize[1], adjusted, "autoframe", runId),
-                session::render);
-            last = Silhouette.measure(rendered.image);
-            if (!last.valid) break;
-            adjusted = correct(adjusted, probeSize[0], probeSize[1], last);
-            completedPasses++;
-            if (last.acceptable()) break;
+        try (OffscreenRenderer.Frames frames = new OffscreenRenderer.Frames()) {
+            for (int pass = 0; pass < MAX_PASSES; pass++) {
+                String runId = revision + "-" + pass;
+                IntBuffer pixels = frames.renderProbe(
+                    new OffscreenRenderRequest(probeSize[0], probeSize[1], adjusted, "autoframe", runId),
+                    draw);
+                last = Silhouette.measure(pixels, probeSize[0], probeSize[1]);
+                if (!last.valid) break;
+                adjusted = correct(adjusted, probeSize[0], probeSize[1], last);
+                completedPasses++;
+                if (last.acceptable()) break;
+            }
         }
         if (last == null || !last.valid) {
             WikiShot.LOG.info(
@@ -234,13 +254,13 @@ public final class SilhouetteCameraCalibrator {
         }
     }
 
-    private static final class Silhouette {
+    static final class Silhouette {
 
-        private final boolean valid;
-        private final int minX;
-        private final int minY;
-        private final int maxX;
-        private final int maxY;
+        final boolean valid;
+        final int minX;
+        final int minY;
+        final int maxX;
+        final int maxY;
         private final int imageWidth;
         private final int imageHeight;
         private final int visible;
@@ -257,15 +277,13 @@ public final class SilhouetteCameraCalibrator {
             this.visible = visible;
         }
 
-        static Silhouette measure(RenderedImage rendered) {
-            int width = rendered.image.getWidth();
-            int height = rendered.image.getHeight();
+        static Silhouette measure(IntBuffer bottomUp, int width, int height) {
             int[] columns = new int[width];
             int[] rows = new int[height];
             int visible = 0;
-            for (int y = 0; y < height; y++) {
+            for (int y = height - 1; y >= 0; y--) {
                 for (int x = 0; x < width; x++) {
-                    if ((rendered.image.getRGB(x, y) >>> 24) <= ALPHA_THRESHOLD) continue;
+                    if ((bottomUp.get() >>> 24) <= ALPHA_THRESHOLD) continue;
                     columns[x]++;
                     rows[y]++;
                     visible++;
