@@ -139,6 +139,8 @@ WikiShot 是一个面向 **Minecraft 1.7.10 / GT New Horizons** 的客户端离�
 
 - 进程级串行队列，每渲染帧执行 1 个任务，完成后自动写入不覆盖的 `batch-report.json`。
 - **独立参数快照**：加入队列时会冻结当前条目的全部对象参数，并在队列行标题中显示对应预设名；同一条目的多个预设依次入队后可各自按入队时状态独立渲染和命名，互不串味。
+- 选区任务使用入队时的方块、实体和光照设置。可以把选区 A 加入队列，再导入 B，两次拍摄各自使用对应的选区。
+- 一个批量命令或 autorun 条目展开出的格式与变体会一起入队。任一对象的参数无效，或剩余队列容量不足时，该次提交整组拒绝。
 
 ### 命令行批量导出
 
@@ -232,5 +234,6 @@ WikiShot 是一个面向 **Minecraft 1.7.10 / GT New Horizons** 的客户端离�
 
 - Java 源码通过 Jabel 使用现代语法并编译为 Java 8 兼容字节码（`webp-imageio` 按 Java 11 目标打包进发布 JAR）；
 - 首次搭建开发工作区可执行 `.\gradlew.bat setupDecompWorkspace`；
+- `.\gradlew.bat test` 可单独运行选区快照、批量队列、导出文件和多方块渲染规则的回归测试，`build` 也会运行这些测试。
 - 如本机禁用自动检测 JDK，可通过环境变量 `JAVA_HOME` / `JAVA25_HOME` / `JAVA21_HOME` / `JAVA17_HOME` / `JAVA8_HOME` 指定本机 JDK 路径；
 - 构建产物输出至 `build/libs/`（开发期游戏目录为 `run/`，均已列入 `.gitignore`）。

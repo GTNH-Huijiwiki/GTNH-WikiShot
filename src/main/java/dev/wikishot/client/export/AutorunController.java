@@ -143,7 +143,7 @@ public final class AutorunController {
         for (AutorunJob.Entry entry : job.exports()) {
             // A bad entry costs only itself: the rest of an unattended run is still worth having.
             try {
-                enqueue(queue, entry);
+                enqueue(queue, requireModule(entry.module()), entry);
             } catch (RuntimeException failure) {
                 rejectedEntries++;
                 WikiShot.LOG.error("Autorun export entry rejected: module={}", entry.module(), failure);
@@ -152,8 +152,7 @@ public final class AutorunController {
         if (!queue.start()) WikiShot.LOG.warn("Autorun queued nothing to export");
     }
 
-    private static void enqueue(BatchExportController queue, AutorunJob.Entry entry) {
-        RenderModule module = requireModule(entry.module());
+    static void enqueue(BatchExportController queue, RenderModule module, AutorunJob.Entry entry) {
         List<ExportFormat> formats = BatchSubjectSelection.formats(module, entry.format());
         List<RenderSubjectDescriptor> subjects = BatchSubjectSelection
             .select(module.snapshotSubjects().entries, entry.selection());
@@ -164,6 +163,7 @@ public final class AutorunController {
             entry.size(),
             BackgroundSettings.transparent(),
             entry.fastStructureWebp());
+        List<BatchExportJob.Entry> planned = new ArrayList<>();
         for (RenderSubjectDescriptor subject : subjects) {
             Map<String, String> parameters = parameters(module, subject.id, entry.parameters());
             for (ExportFormat each : formats) {
@@ -175,10 +175,11 @@ public final class AutorunController {
                     parameters,
                     each).withFileSuffix(entry.suffix());
                 for (ExportRequest variant : request.variants(module)) {
-                    queue.enqueue(variant, subject.displayName(), BatchExportJob.Source.COMMAND);
+                    planned.add(new BatchExportJob.Entry(variant, subject.displayName()));
                 }
             }
         }
+        queue.enqueueAll(planned, BatchExportJob.Source.COMMAND);
     }
 
     /**
@@ -194,22 +195,27 @@ public final class AutorunController {
         SubjectParameters current = module.subjectParameters(subjectId);
         Map<String, String> merged = new LinkedHashMap<>(current.values());
         for (Map.Entry<String, String> override : wanted.entrySet()) {
-            List<String> legal = new ArrayList<>();
-            for (SubjectParameter definition : current.definitions) {
-                if (!definition.id.equals(override.getKey())) continue;
-                for (SubjectParameterOption option : definition.options) legal.add(option.value);
-            }
-            if (!legal.contains(override.getValue())) {
+            SubjectParameter definition = current.definition(override.getKey());
+            if (definition == null || !definition.isLegal(override.getValue())) {
                 throw new IllegalArgumentException(
                     subjectId + " does not take "
                         + override.getKey()
                         + "="
                         + override.getValue()
-                        + (legal.isEmpty() ? " (no such parameter)" : " (values: " + legal + ")"));
+                        + (definition == null ? " (no such parameter)"
+                            : " (values: " + allowedValues(definition) + ")"));
             }
             merged.put(override.getKey(), override.getValue());
         }
         return merged;
+    }
+
+    private static String allowedValues(SubjectParameter definition) {
+        if (definition.kind == SubjectParameter.Kind.BOOLEAN) return "true, false";
+        if (definition.kind == SubjectParameter.Kind.INTEGER) return definition.minimum + ".." + definition.maximum;
+        List<String> options = new ArrayList<>();
+        for (SubjectParameterOption option : definition.options) options.add(option.value);
+        return options.toString();
     }
 
     private static CameraInteractionState camera(CameraInteractionState defaults, AutorunJob.Entry entry) {

@@ -36,8 +36,6 @@ final class GuiBatchPanel {
         button(BUTTON_CLEAR_ALL, 50, "gui.wikishot.batch.clear_all"),
         button(BUTTON_ADD_FILTERED, 118, "gui.wikishot.batch.add_filtered") };
     private boolean expanded;
-    private boolean addRequested;
-    private boolean addFilteredRequested;
     private int left;
     private int top;
     private int right;
@@ -143,7 +141,6 @@ final class GuiBatchPanel {
         if (button.id < BUTTON_ADD || button.id > BUTTON_ADD_FILTERED) return false;
         status = "";
         switch (button.id) {
-            case BUTTON_ADD -> addRequested = true;
             case BUTTON_RUN -> status = key(queue.start() ? "started" : "nothing_to_run");
             case BUTTON_STOP -> status = key(queue.stop() ? "stopped" : "not_running");
             case BUTTON_RETRY -> retry();
@@ -152,25 +149,12 @@ final class GuiBatchPanel {
             case BUTTON_REMOVE -> remove();
             case BUTTON_CLEAR_DONE -> status = I18n.format("gui.wikishot.batch.cleared_done", queue.clearCompleted());
             case BUTTON_CLEAR_ALL -> clearAll();
-            case BUTTON_ADD_FILTERED -> addFilteredRequested = true;
             default -> {
                 return false;
             }
         }
         clamp();
         return true;
-    }
-
-    boolean consumeAddRequested() {
-        boolean result = addRequested;
-        addRequested = false;
-        return result;
-    }
-
-    boolean consumeAddFilteredRequested() {
-        boolean result = addFilteredRequested;
-        addFilteredRequested = false;
-        return result;
     }
 
     void showStatus(String message) {

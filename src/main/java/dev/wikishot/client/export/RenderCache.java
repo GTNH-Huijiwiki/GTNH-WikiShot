@@ -3,9 +3,11 @@ package dev.wikishot.client.export;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -15,6 +17,8 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import net.minecraft.client.Minecraft;
+
+import org.apache.commons.io.IOUtils;
 
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ModContainer;
@@ -83,41 +87,55 @@ final class RenderCache {
     /**
      * Copies a remembered export into today's directory.
      *
-     * @return the main file written, or {@code null} when this export is not remembered
+     * @return the files written, or {@code null} when this export is not remembered
      */
-    File restore(String key, ExportRequest request, Date date) throws IOException {
+    ExportFiles restore(String key, ExportRequest request, Date date) throws IOException {
         File entry = directory(key);
         File stemFile = new File(entry, STEM_FILE);
         File main = new File(entry, MARKER + "." + request.format.extension);
         if (!stemFile.isFile() || !main.isFile()) return null;
+        if (request.format == ExportFormat.LIGHTNING_SCENE && !new File(entry, MARKER + ".webp").isFile()) return null;
+        File[] stored = entry.listFiles(
+            file -> file.isFile() && file.getName()
+                .startsWith(MARKER) && !file.equals(main));
+        if (stored == null) return null;
         String stem = new String(Files.readAllBytes(stemFile.toPath()), StandardCharsets.UTF_8);
-        File output = ExportPathResolver
-            .allocate(minecraftDirectory, request.moduleId, stem, request.format.extension, date);
-        String base = withoutExtension(output.getName(), request.format.extension);
-        Files.copy(main.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        File[] stored = entry.listFiles();
-        if (stored == null) return output;
-        for (File file : stored) {
-            if (!file.getName()
-                .startsWith(MARKER) || file.equals(main)) continue;
-            // A cached scene must replace its same-name cover just as a freshly rendered scene does.
-            Files.copy(
-                file.toPath(),
-                new File(
-                    output.getParentFile(),
-                    base + file.getName()
-                        .substring(MARKER.length())).toPath(),
-                StandardCopyOption.REPLACE_EXISTING);
+        try (InputStream cached = Files.newInputStream(main.toPath())) {
+            return restoreFiles(request, date, stem, cached, stored);
         }
-        return output;
+    }
+
+    ExportFiles restoreFiles(ExportRequest request, Date date, String stem, InputStream cached, File[] stored)
+        throws IOException {
+        try (ExportPathResolver.ReservedMain main = ExportPathResolver
+            .reserve(minecraftDirectory, request.moduleId, stem, request.format.extension, date)) {
+            try (OutputStream target = Files.newOutputStream(main.file.toPath(), StandardOpenOption.WRITE)) {
+                IOUtils.copyLarge(cached, target);
+            }
+            List<File> companions = new ArrayList<>(stored.length);
+            for (File file : stored) {
+                String suffix = file.getName()
+                    .substring(MARKER.length());
+                companions.add(
+                    ExportPathResolver.writeCompanion(
+                        main.file,
+                        "",
+                        suffix,
+                        target -> Files.copy(file.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)));
+            }
+            ExportFiles restored = new ExportFiles(stem, main.file, companions);
+            main.commit();
+            return restored;
+        }
     }
 
     /** Keeps an export's files. A failure only costs the next run a render, so it is logged and dropped. */
-    void store(String key, ExportRequest request, String stem, File main, List<File> companions) {
+    void store(String key, ExportFiles exported) {
         try {
-            String base = withoutExtension(main.getName(), request.format.extension);
-            List<File> files = new ArrayList<>(companions);
-            files.add(main);
+            String base = ExportPathResolver.stem(exported.main);
+            List<File> files = new ArrayList<>(exported.companions);
+            files.add(exported.main);
+            // A Java 8 PNG fallback has a prefixed name; render it again on a runtime which may support WebP.
             for (File file : files) {
                 if (!file.getName()
                     .startsWith(base)) return;
@@ -138,7 +156,9 @@ final class RenderCache {
                                 .substring(base.length())).toPath(),
                         StandardCopyOption.REPLACE_EXISTING);
                 }
-                Files.write(new File(staging, STEM_FILE).toPath(), stem.getBytes(StandardCharsets.UTF_8));
+                Files.write(
+                    new File(staging, STEM_FILE).toPath(),
+                    exported.requestedStem.getBytes(StandardCharsets.UTF_8));
                 if (entry.exists()) deleteTree(entry);
                 try {
                     Files.move(staging.toPath(), entry.toPath(), StandardCopyOption.ATOMIC_MOVE);
@@ -150,7 +170,7 @@ final class RenderCache {
                 if (!moved) deleteTree(staging);
             }
         } catch (IOException failure) {
-            WikiShot.LOG.warn("Export not cached: {}", main.getName(), failure);
+            WikiShot.LOG.warn("Export not cached: {}", exported.main.getName(), failure);
         }
     }
 
@@ -167,10 +187,6 @@ final class RenderCache {
         return new File(new File(root, key.substring(0, 2)), key);
     }
 
-    private static String withoutExtension(String name, String extension) {
-        return name.substring(0, name.length() - extension.length() - 1);
-    }
-
     private String environment() {
         if (environment != null) return environment;
         Map<String, String> mods = new TreeMap<>();
@@ -182,7 +198,7 @@ final class RenderCache {
                 .toLowerCase(java.util.Locale.ROOT);
             if (source != null && source.isFile() && (id.equals(WikiShot.MODID) || id.equals("lightning"))) {
                 try (InputStream stream = Files.newInputStream(source.toPath())) {
-                    jar = sha1(org.apache.commons.io.IOUtils.toByteArray(stream));
+                    jar = sha1(IOUtils.toByteArray(stream));
                 } catch (IOException unreadable) {
                     throw new IllegalStateException("Cannot read " + source, unreadable);
                 }

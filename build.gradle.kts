@@ -11,6 +11,10 @@ tasks.named<JavaCompile>("compileJava") {
     javaCompiler = stableJavaCompiler
 }
 
+tasks.test {
+    useJUnitPlatform()
+}
+
 // The generated Tags source is a single plain Java class. The bundled Azul Java 17 javac fails while closing the
 // --release 8 ct.sym archive. Java 25 is stable here; UTF-8 must be selected before its argument file is expanded,
 // because this checkout contains Chinese path characters.

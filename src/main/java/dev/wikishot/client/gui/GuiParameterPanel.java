@@ -91,10 +91,6 @@ final class GuiParameterPanel {
     private int top;
     private int right;
     private boolean deleteArmed;
-    private boolean exportRequested;
-    private boolean structureExportRequested;
-    private boolean structureEnqueueRequested;
-    private boolean enqueueRequested;
     private String status = "";
     /**
      * The background whose delete glyph is armed, by identifier.
@@ -353,12 +349,13 @@ final class GuiParameterPanel {
         return handled;
     }
 
-    void actionPerformed(GuiButton button) {
+    /** Applies the control and returns the selected format when the user clicks an export button. */
+    ExportFormat actionPerformed(GuiButton button) {
         status = "";
         if (button.id != BUTTON_DELETE_PRESET) deleteArmed = false;
         if (button.id >= BUTTON_QUICK_VIEW_FIRST && button.id < BUTTON_QUICK_VIEW_FIRST + quickViewButtons.length) {
             applyQuickView(button.id - BUTTON_QUICK_VIEW_FIRST);
-            return;
+            return null;
         }
         switch (button.id) {
             case BUTTON_AUTO_FIT -> autoFit();
@@ -368,9 +365,7 @@ final class GuiParameterPanel {
             case BUTTON_DELETE_PRESET -> deletePreset();
             case BUTTON_SIZE -> cycleSize();
             case BUTTON_EXPORT -> {
-                if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
-                    enqueueRequested = true;
-                } else exportRequested = true;
+                return imageFormat;
             }
             case BUTTON_IMAGE_FORMAT -> {
                 if (supportsStructureExport()
@@ -380,9 +375,7 @@ final class GuiParameterPanel {
                 } else imageFormat = imageFormat == ExportFormat.PNG ? ExportFormat.WEBP : ExportFormat.PNG;
             }
             case BUTTON_EXPORT_STRUCTURE -> {
-                if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
-                    structureEnqueueRequested = true;
-                } else structureExportRequested = true;
+                return ExportFormat.LIGHTNING_SCENE;
             }
             case BUTTON_PRESET -> {
                 // Only one dropdown can be open, and closing the background list cancels a pending deletion.
@@ -395,9 +388,10 @@ final class GuiParameterPanel {
                 backgroundDropdown.toggle();
             }
             default -> {
-                return;
+                return null;
             }
         }
+        return null;
     }
 
     boolean selectExpandedPreset(int mouseX, int mouseY) {
@@ -639,24 +633,6 @@ final class GuiParameterPanel {
         return revision;
     }
 
-    boolean consumeExportRequested() {
-        boolean requested = exportRequested;
-        exportRequested = false;
-        return requested;
-    }
-
-    boolean consumeStructureExportRequested() {
-        boolean requested = structureExportRequested;
-        structureExportRequested = false;
-        return requested;
-    }
-
-    boolean consumeStructureEnqueueRequested() {
-        boolean requested = structureEnqueueRequested;
-        structureEnqueueRequested = false;
-        return requested;
-    }
-
     /** What the picture export, queue and filtered batch actions write. */
     ExportFormat imageFormat() {
         return imageFormat;
@@ -672,12 +648,6 @@ final class GuiParameterPanel {
 
     private boolean supportsStructureExport() {
         return module != null && module.supportsStructureExport();
-    }
-
-    boolean consumeEnqueueRequested() {
-        boolean requested = enqueueRequested;
-        enqueueRequested = false;
-        return requested;
     }
 
     void showStatus(String message) {

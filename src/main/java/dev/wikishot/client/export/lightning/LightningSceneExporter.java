@@ -101,22 +101,27 @@ public final class LightningSceneExporter {
      * @param initialView the camera the viewer opens with, from {@link ViewerCamera}
      */
     public static void write(Report report, JsonObject initialView, File output) throws Exception {
-        LightningBridge bridge = LightningBridge.resolve();
-        if (bridge == null) throw new IllegalStateException(LightningBridge.unavailableReason());
-        JsonObject envelope = bridge.envelope(report.document);
-        FrameDocument.apply(envelope, initialView);
         File temporary = new File(output.getParentFile(), output.getName() + ".tmp");
         boolean moved = false;
         try {
             try (Writer writer = new OutputStreamWriter(
                 Files.newOutputStream(temporary.toPath()),
                 StandardCharsets.UTF_8)) {
-                new Gson().toJson(envelope, writer);
+                write(report, initialView, writer);
             }
             Files.move(temporary.toPath(), output.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             moved = true;
         } finally {
             if (!moved && temporary.exists()) temporary.delete();
         }
+    }
+
+    /** Writes directly to a main file already reserved by the export service. */
+    public static void write(Report report, JsonObject initialView, Writer output) throws Exception {
+        LightningBridge bridge = LightningBridge.resolve();
+        if (bridge == null) throw new IllegalStateException(LightningBridge.unavailableReason());
+        JsonObject envelope = bridge.envelope(report.document);
+        FrameDocument.apply(envelope, initialView);
+        new Gson().toJson(envelope, output);
     }
 }

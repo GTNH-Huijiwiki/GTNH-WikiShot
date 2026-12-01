@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 
 import net.minecraft.client.resources.I18n;
 import net.minecraft.world.World;
@@ -86,11 +87,6 @@ final class GtMultiblockParameterStore {
      */
     static final String COIL_RUNTIME_PARAMETER = "coil_runtime";
     static final String BEACON_BEAM_PARAMETER = "beacon_beam";
-    static final int COIL_STOPPED = GtCoilRuntimeState.STOPPED.value;
-    static final int COIL_WORKING = GtCoilRuntimeState.WORKING.value;
-
-    static final int BEACON_OFF = BeaconBeamState.OFF.value;
-    static final int BEACON_ON = BeaconBeamState.ON.value;
     /**
      * Which nine-cell rotor overlay state a blade-bearing multiblock is frozen in.
      *
@@ -103,10 +99,6 @@ final class GtMultiblockParameterStore {
      */
     static final String ROTOR_STATE_PARAMETER = "rotor_state";
 
-    private static final int[] COIL_VALUES = new int[] { COIL_STOPPED, COIL_WORKING };
-    private static final int[] COIL_STOPPED_ONLY = new int[] { COIL_STOPPED };
-    private static final int[] BEACON_VALUES = new int[] { BEACON_OFF, BEACON_ON };
-    private static final int[] BEACON_OFF_ONLY = new int[] { BEACON_OFF };
     /** Channel parameters are namespaced so a channel can never collide with a built-in parameter id. */
     static final String CHANNEL_PREFIX = "channel.";
     /** Upper bound of a sweep. No GregTech controller is known to branch above this on a single input. */
@@ -119,50 +111,45 @@ final class GtMultiblockParameterStore {
     /** Total wall-clock budget for one subject's whole measurement sweep. */
     static final long MAX_MEASURE_MILLIS = 12_000L;
 
-    private final Map<String, Measurement> measurements = new ConcurrentHashMap<>();
-    /** Subject id to the id of its registered running effect. Absent means the machine has no native effect. */
-    private final Map<String, String> effectIds = new ConcurrentHashMap<>();
-    /** Subject id to why its effect cannot run here; absent means it can. */
-    private final Map<String, String> effectUnavailable = new ConcurrentHashMap<>();
-    /**
-     * Subject id to whether its structure contains recognised heating coils.
-     *
-     * <p>
-     * Absent means "not asked yet": a probe that failed to build the machine is not proof that it has no coils, so
-     * it is not remembered. {@code FALSE} is a real answer and says the machine has none — it is stored so the
-     * structure is not built a second time, and it must never be read as "worth a control". Anything that decides
-     * what the user sees has to compare against {@code Boolean.TRUE}; only "have we already asked" may use
-     * {@code containsKey}.
-     * </p>
-     */
-    private final Map<String, Boolean> coilSupported = new ConcurrentHashMap<>();
-    /** Subject id to why coils cannot be recognised at all on this client; absent means they can. */
-    private final Map<String, String> coilUnavailable = new ConcurrentHashMap<>();
-    /**
-     * Subject id to whether its structure contains vanilla beacons, with the same discipline as
-     * {@link #coilSupported}: {@code FALSE} is a real answer, so only "have we asked" may use {@code containsKey}.
-     */
-    private final Map<String, Boolean> beaconSupported = new ConcurrentHashMap<>();
-    /** Subject id to how many of its beacons the structure itself covers; absent means none were found. */
-    private final Map<String, Integer> beaconCovered = new ConcurrentHashMap<>();
-    /** Subject id to why beams cannot be switched on this client; absent means they can. */
-    private final Map<String, String> beaconUnavailable = new ConcurrentHashMap<>();
-    /**
-     * Subject id to the rotor family its controller belongs to; absent means it belongs to none.
-     *
-     * <p>
-     * Presence is a positive fact rather than "we have asked", so unlike {@link #coilSupported} this map may be read
-     * with {@code containsKey}. The answer comes from the controller class, so there is no structure to build, no
-     * probe that can fail, and nothing that would have to be retried on a later open.
-     * </p>
-     */
-    private final Map<String, GtRotorOverlayCapability> rotorCapabilities = new ConcurrentHashMap<>();
-    private final Map<String, Map<String, Integer>> values = new ConcurrentHashMap<>();
-    private final Map<String, Long> contentRevisions = new ConcurrentHashMap<>();
+    private final Map<String, SubjectState> subjects = new ConcurrentHashMap<>();
     private final AtomicLong revisionSource = new AtomicLong();
     private final AtomicLong parameterRevision = new AtomicLong();
+    private final Function<GtMultiblockEntry, ChannelMeasurement> blockRendererChannels;
 
-    /** What one subject's sweep proved. Immutable once stored. */
+    GtMultiblockParameterStore() {
+        this(GtMultiblockParameterStore::channelsFromConstructableData);
+    }
+
+    GtMultiblockParameterStore(Function<GtMultiblockEntry, ChannelMeasurement> blockRendererChannels) {
+        this.blockRendererChannels = blockRendererChannels;
+    }
+
+    /** The client updates these fields on the render thread. Readers can also reach them after initial publication. */
+    private static final class SubjectState {
+
+        private final GtRuntimeBlockCapabilities runtimeBlocks = new GtRuntimeBlockCapabilities();
+        private volatile Measurement measurement;
+        private volatile String effectId;
+        private volatile String effectUnavailable;
+        private volatile GtRotorOverlayCapability rotor;
+        private volatile Map<String, Integer> selectedValues = Collections.emptyMap();
+        private volatile long contentRevision;
+
+        private boolean effectSwitchable() {
+            return effectId != null && effectUnavailable == null;
+        }
+
+        private boolean hasParameters() {
+            Measurement measured = measurement;
+            return measured != null && (measured.variants.length > 1 || !measured.channels.isEmpty()
+                || effectId != null
+                || runtimeBlocks.coils.visible()
+                || runtimeBlocks.beacons.visible()
+                || rotor != null);
+        }
+    }
+
+    /** Structure inputs measured together and replaced when better channel data arrives. */
     private static final class Measurement {
 
         private final int[] variants;
@@ -193,26 +180,24 @@ final class GtMultiblockParameterStore {
             this.channelSource = channelSource;
             this.fromConstructableData = fromConstructableData;
         }
-
-        private boolean adjustable() {
-            return variants.length > 1 || !channels.isEmpty();
-        }
     }
 
     /** Snapshot for the GUI. Cheap by construction: it only reads what a previous open already measured. */
     SubjectParameters parameters(String subjectId) {
-        Measurement measurement = measurements.get(subjectId);
-        if (measurement == null || !adjustable(subjectId, measurement)) return SubjectParameters.empty(subjectId);
+        SubjectState state = subjects.get(subjectId);
+        if (state == null || !state.hasParameters()) return SubjectParameters.empty(subjectId);
+        Measurement measurement = state.measurement;
         List<SubjectParameter> definitions = new ArrayList<>();
         Map<String, String> current = new LinkedHashMap<>();
-        Map<String, Integer> chosen = chosenValues(subjectId, measurement);
+        Map<String, Integer> chosen = chosenValues(state, measurement, state.selectedValues);
         // First, because it is the one control that changes what the picture is of rather than how it is built.
-        if (effectIds.containsKey(subjectId)) {
-            String unavailable = effectUnavailable.get(subjectId);
+        String effectId = state.effectId;
+        if (effectId != null) {
+            String unavailable = state.effectUnavailable;
             if (unavailable == null) {
                 definitions.add(
                     effectSwitch(
-                        localized("gui.wikishot.multiblock.parameter.running_effect.tooltip", effectIds.get(subjectId)),
+                        localized("gui.wikishot.multiblock.parameter.running_effect.tooltip", effectId),
                         true));
             } else {
                 // The machine has a native effect this client cannot produce. Saying so is better than hiding it:
@@ -221,7 +206,7 @@ final class GtMultiblockParameterStore {
                     effectSwitch(
                         localized(
                             "gui.wikishot.multiblock.parameter.running_effect.unavailable",
-                            effectIds.get(subjectId),
+                            effectId,
                             unavailable),
                         false));
             }
@@ -231,37 +216,31 @@ final class GtMultiblockParameterStore {
                     chosen.get(EFFECT_PARAMETER)
                         .intValue()));
         }
-        if (coilRowVisible(subjectId)) {
-            // The row is here because the machine has coils; it stops being switchable when there is a reason to
-            // explain instead, such as the coil interface disappearing after the structure was probed.
-            String unavailable = coilUnavailable.get(subjectId);
-            boolean switchable = unavailable == null;
-            definitions.add(coilSwitch(switchable ? coilTooltip() : coilUnavailableTooltip(unavailable), switchable));
+        GtRuntimeBlockCapabilities.Switch coils = state.runtimeBlocks.coils;
+        if (coils.visible()) {
+            String tooltip = coils.switchable() ? coilTooltip() : coilUnavailableTooltip(coils.unavailableReason());
+            definitions.add(blockSwitch(COIL_RUNTIME_PARAMETER, coils, tooltip, "stopped", "working"));
             current.put(
                 COIL_RUNTIME_PARAMETER,
-                Integer.toString(
-                    chosen.get(COIL_RUNTIME_PARAMETER)
-                        .intValue()));
+                chosen.get(COIL_RUNTIME_PARAMETER)
+                    .toString());
         }
-        if (beaconRowVisible(subjectId)) {
-            String unavailable = beaconUnavailable.get(subjectId);
-            boolean switchable = unavailable == null;
-            definitions.add(
-                beaconSwitch(
-                    switchable ? beaconTooltip(beaconCovered(subjectId)) : beaconUnavailableTooltip(unavailable),
-                    switchable));
+        GtRuntimeBlockCapabilities.Switch beacons = state.runtimeBlocks.beacons;
+        if (beacons.visible()) {
+            String tooltip = beacons.switchable() ? beaconTooltip(state.runtimeBlocks.coveredBeacons())
+                : beaconUnavailableTooltip(beacons.unavailableReason());
+            definitions.add(blockSwitch(BEACON_BEAM_PARAMETER, beacons, tooltip, "off", "on"));
             current.put(
                 BEACON_BEAM_PARAMETER,
-                Integer.toString(
-                    chosen.get(BEACON_BEAM_PARAMETER)
-                        .intValue()));
+                chosen.get(BEACON_BEAM_PARAMETER)
+                    .toString());
         }
-        GtRotorOverlayCapability rotor = rotorCapabilities.get(subjectId);
+        GtRotorOverlayCapability rotor = state.rotor;
         if (rotor != null) {
             // The row is here because the controller is in a rotor family, and it offers exactly the states that
             // family has. It stops being switchable when the GregTech entry points themselves are missing, which is
             // worth saying outright rather than hiding: an absent row would look like a machine without blades.
-            String unavailable = rotorUnavailable(subjectId);
+            String unavailable = rotorUnavailable(rotor);
             boolean switchable = unavailable.isEmpty();
             definitions.add(
                 rotorSwitch(
@@ -317,7 +296,7 @@ final class GtMultiblockParameterStore {
 
     /** For a parameter the module keeps itself: advances the same revisions a stored value would. */
     void touch(String subjectId) {
-        invalidate(subjectId);
+        invalidate(subjects.computeIfAbsent(subjectId, ignored -> new SubjectState()));
     }
 
     /** The parameter snapshot a build should use; always legal for whatever has been measured. */
@@ -350,8 +329,7 @@ final class GtMultiblockParameterStore {
 
     /** The structure a machine builds when nothing was chosen, which is what a file name is compared against. */
     MultiblockStructureParameters defaultParameters(String subjectId) {
-        // A non-empty override map means "ignore the stored values"; this key matches no parameter.
-        return structureParameters(subjectId, Collections.singletonMap("defaults", ""));
+        return structureParameters(subjects.get(subjectId), Collections.emptyMap());
     }
 
     /** Whether the machine's native running effect can be installed into a structure of this variant. */
@@ -365,9 +343,18 @@ final class GtMultiblockParameterStore {
      * to the store's live values when {@code overrides} is null or empty. Never mutates stored values.
      */
     MultiblockStructureParameters structureParameters(String subjectId, Map<String, String> overrides) {
-        Measurement measurement = measurements.get(subjectId);
+        SubjectState state = subjects.get(subjectId);
+        if (state == null) return MultiblockStructureParameters.defaults();
+        Map<String, Integer> selected = overrides == null || overrides.isEmpty() ? state.selectedValues
+            : parseOverrides(overrides);
+        return structureParameters(state, selected);
+    }
+
+    private static MultiblockStructureParameters structureParameters(SubjectState state,
+        Map<String, Integer> selected) {
+        Measurement measurement = state == null ? null : state.measurement;
         if (measurement == null) return MultiblockStructureParameters.defaults();
-        Map<String, Integer> chosen = chosenValues(subjectId, measurement, overrides);
+        Map<String, Integer> chosen = chosenValues(state, measurement, selected);
         Map<String, Integer> channelTiers = new LinkedHashMap<>();
         for (String channel : measurement.channels.keySet()) {
             channelTiers.put(channel, chosen.get(CHANNEL_PREFIX + channel));
@@ -389,6 +376,21 @@ final class GtMultiblockParameterStore {
                     .intValue()));
     }
 
+    private static Map<String, Integer> parseOverrides(Map<String, String> overrides) {
+        Map<String, Integer> parsed = new LinkedHashMap<>();
+        for (Map.Entry<String, String> entry : overrides.entrySet()) {
+            if (entry.getKey() == null || entry.getValue() == null) continue;
+            try {
+                parsed.put(
+                    entry.getKey(),
+                    Integer.valueOf(
+                        entry.getValue()
+                            .trim()));
+            } catch (NumberFormatException ignored) {}
+        }
+        return parsed;
+    }
+
     /**
      * Resolves every parameter to a legal value.
      *
@@ -398,37 +400,19 @@ final class GtMultiblockParameterStore {
      * from silently asking for a structure the machine cannot build.
      * </p>
      */
-    private Map<String, Integer> chosenValues(String subjectId, Measurement measurement) {
-        return chosenValues(subjectId, measurement, null);
-    }
-
-    private Map<String, Integer> chosenValues(String subjectId, Measurement measurement,
-        Map<String, String> overrides) {
-        Map<String, Integer> stored;
-        if (overrides != null && !overrides.isEmpty()) {
-            stored = new LinkedHashMap<>();
-            for (Map.Entry<String, String> entry : overrides.entrySet()) {
-                if (entry.getKey() == null || entry.getValue() == null) continue;
-                try {
-                    stored.put(
-                        entry.getKey(),
-                        Integer.valueOf(
-                            Integer.parseInt(
-                                entry.getValue()
-                                    .trim())));
-                } catch (NumberFormatException ignored) {}
-            }
-        } else {
-            stored = values.get(subjectId);
-        }
+    private static Map<String, Integer> chosenValues(SubjectState state, Measurement measurement,
+        Map<String, Integer> stored) {
         Map<String, Integer> resolved = new LinkedHashMap<>();
-        resolved.put(EFFECT_PARAMETER, Integer.valueOf(pick(stored, EFFECT_PARAMETER, effectValues(subjectId))));
+        int[] effectValues = state.effectSwitchable() ? new int[] { EFFECT_OFF, EFFECT_ON } : new int[] { EFFECT_OFF };
+        resolved.put(EFFECT_PARAMETER, Integer.valueOf(pick(stored, EFFECT_PARAMETER, effectValues)));
+        resolved.put(
+            COIL_RUNTIME_PARAMETER,
+            Integer.valueOf(pick(stored, COIL_RUNTIME_PARAMETER, state.runtimeBlocks.coils.values())));
+        resolved.put(
+            BEACON_BEAM_PARAMETER,
+            Integer.valueOf(pick(stored, BEACON_BEAM_PARAMETER, state.runtimeBlocks.beacons.values())));
         resolved
-            .put(COIL_RUNTIME_PARAMETER, Integer.valueOf(pick(stored, COIL_RUNTIME_PARAMETER, coilValues(subjectId))));
-        resolved
-            .put(BEACON_BEAM_PARAMETER, Integer.valueOf(pick(stored, BEACON_BEAM_PARAMETER, beaconValues(subjectId))));
-        resolved
-            .put(ROTOR_STATE_PARAMETER, Integer.valueOf(pick(stored, ROTOR_STATE_PARAMETER, rotorValues(subjectId))));
+            .put(ROTOR_STATE_PARAMETER, Integer.valueOf(pick(stored, ROTOR_STATE_PARAMETER, rotorValues(state.rotor))));
 
         resolved.put(VARIANT_PARAMETER, Integer.valueOf(pick(stored, VARIANT_PARAMETER, measurement.variants)));
         for (Map.Entry<String, int[]> channel : measurement.channels.entrySet()) {
@@ -440,7 +424,6 @@ final class GtMultiblockParameterStore {
 
     private static int pick(Map<String, Integer> stored, String parameterId, int[] legal) {
         int fallback = legal.length == 0 ? 1 : legal[0];
-        if (stored == null) return fallback;
         Integer value = stored.get(parameterId);
         if (value == null) return fallback;
         for (int candidate : legal) {
@@ -451,14 +434,14 @@ final class GtMultiblockParameterStore {
 
     /** Bumped whenever a subject's parameters change, so the GUI closes and reopens its session. */
     long contentRevision(String subjectId) {
-        Long revision = contentRevisions.get(subjectId);
-        return revision == null ? 0L : revision.longValue();
+        SubjectState state = subjects.get(subjectId);
+        return state == null ? 0L : state.contentRevision;
     }
 
     boolean apply(String subjectId, String parameterId, String value) {
-        Measurement measurement = measurements.get(subjectId);
-        if (measurement == null) return false;
-        int[] legal = legalValues(subjectId, measurement, parameterId);
+        SubjectState state = subjects.get(subjectId);
+        if (state == null || state.measurement == null) return false;
+        int[] legal = legalValues(state, parameterId);
         if (legal == null) return false;
         int requested;
         try {
@@ -468,34 +451,33 @@ final class GtMultiblockParameterStore {
         }
         for (int candidate : legal) {
             if (candidate != requested) continue;
-            Map<String, Integer> stored = new LinkedHashMap<>();
-            Map<String, Integer> previous = values.get(subjectId);
-            if (previous != null) stored.putAll(previous);
-            stored.put(parameterId, Integer.valueOf(requested));
-            values.put(subjectId, Collections.unmodifiableMap(stored));
-            invalidate(subjectId);
+            Map<String, Integer> selected = new LinkedHashMap<>(state.selectedValues);
+            selected.put(parameterId, Integer.valueOf(requested));
+            state.selectedValues = Collections.unmodifiableMap(selected);
+            invalidate(state);
             return true;
         }
         return false;
     }
 
-    private int[] legalValues(String subjectId, Measurement measurement, String parameterId) {
+    private static int[] legalValues(SubjectState state, String parameterId) {
         if (EFFECT_PARAMETER.equals(parameterId)) {
-            if (!effectIds.containsKey(subjectId) || effectUnavailable.containsKey(subjectId)) return null;
-            return new int[] { EFFECT_OFF, EFFECT_ON };
+            return state.effectSwitchable() ? new int[] { EFFECT_OFF, EFFECT_ON } : null;
         }
         if (COIL_RUNTIME_PARAMETER.equals(parameterId)) {
-            return coilSwitchable(subjectId) ? COIL_VALUES : null;
+            return state.runtimeBlocks.coils.editableValues();
         }
         if (BEACON_BEAM_PARAMETER.equals(parameterId)) {
-            return beaconSwitchable(subjectId) ? BEACON_VALUES : null;
+            return state.runtimeBlocks.beacons.editableValues();
         }
         if (ROTOR_STATE_PARAMETER.equals(parameterId)) {
             // Same gating as the coil and beam rows: a machine outside a rotor family has no legal rotor value to
             // set, and neither has one whose GregTech entry points are missing — the row is there to say so, not to
             // accept a value it cannot honour.
-            return rotorSwitchable(subjectId) ? rotorValues(subjectId) : null;
+            GtRotorOverlayCapability rotor = state.rotor;
+            return rotor != null && rotorUnavailable(rotor).isEmpty() ? rotor.stateValues() : null;
         }
+        Measurement measurement = state.measurement;
         if (VARIANT_PARAMETER.equals(parameterId)) {
             return measurement.variants.length > 1 ? measurement.variants : null;
         }
@@ -504,89 +486,16 @@ final class GtMultiblockParameterStore {
     }
 
     boolean reset(String subjectId) {
-        if (values.remove(subjectId) == null) return false;
-        invalidate(subjectId);
+        SubjectState state = subjects.get(subjectId);
+        if (state == null || state.selectedValues.isEmpty()) return false;
+        state.selectedValues = Collections.emptyMap();
+        invalidate(state);
         return true;
     }
 
     boolean hasParameters(String subjectId) {
-        Measurement measurement = measurements.get(subjectId);
-        return measurement != null && adjustable(subjectId, measurement);
-    }
-
-    /**
-     * Whether the subject has anything worth showing a panel for.
-     *
-     * <p>
-     * A machine with a running effect always does, even when its structure has exactly one variant and no
-     * channels: the switch is the whole reason that panel exists there. A machine with neither still shows
-     * nothing, which is what keeps an empty parameter area off every ordinary multiblock.
-     * </p>
-     */
-    private boolean adjustable(String subjectId, Measurement measurement) {
-        return measurement.adjustable() || effectIds.containsKey(subjectId)
-            || coilRowVisible(subjectId)
-            || beaconRowVisible(subjectId)
-            || rotorRowVisible(subjectId);
-    }
-
-    /** Legal values of the coil running state: only "stopped" when there is nothing to switch. */
-    private int[] coilValues(String subjectId) {
-        return coilSwitchable(subjectId) ? COIL_VALUES : COIL_STOPPED_ONLY;
-    }
-
-    /**
-     * Whether the running-state row belongs on this machine.
-     *
-     * <p>
-     * The mapped value has to be {@code TRUE}, not merely present. Every structure without coils stores
-     * {@code FALSE} so it is not built again, and reading that as presence would give every ordinary multiblock a
-     * control it can never use. What survives here is a machine that genuinely has coils — including one whose
-     * coils turned out to be unusable later, which still owes the user an explanation.
-     * </p>
-     */
-    private boolean coilRowVisible(String subjectId) {
-        return Boolean.TRUE.equals(coilSupported.get(subjectId));
-    }
-
-    private boolean coilSwitchable(String subjectId) {
-        return Boolean.TRUE.equals(coilSupported.get(subjectId)) && !coilUnavailable.containsKey(subjectId);
-    }
-
-    /** Legal values of the beam switch: only "off" when there is no beacon to switch. */
-    private int[] beaconValues(String subjectId) {
-        return beaconSwitchable(subjectId) ? BEACON_VALUES : BEACON_OFF_ONLY;
-    }
-
-    /** How many of this machine's beacons the structure covers, for the tooltip. */
-    private int beaconCovered(String subjectId) {
-        Integer covered = beaconCovered.get(subjectId);
-        return covered == null ? 0 : covered.intValue();
-    }
-
-    private boolean beaconSwitchable(String subjectId) {
-        return Boolean.TRUE.equals(beaconSupported.get(subjectId)) && !beaconUnavailable.containsKey(subjectId);
-    }
-
-    /**
-     * Whether the beam row belongs on this machine.
-     *
-     * <p>
-     * {@code TRUE} only, for the reason spelled out on {@link #coilSupported}: a machine with no beacons stores
-     * {@code FALSE} so it is not built twice, and reading that as presence would give every multiblock in the pack
-     * a switch that can never move.
-     * </p>
-     */
-    private boolean beaconRowVisible(String subjectId) {
-        return Boolean.TRUE.equals(beaconSupported.get(subjectId));
-    }
-
-    /** {@code {0}} when the effect is missing or unusable, {@code {0, 1}} when it can actually be switched on. */
-    private int[] effectValues(String subjectId) {
-        if (!effectIds.containsKey(subjectId) || effectUnavailable.containsKey(subjectId)) {
-            return new int[] { EFFECT_OFF };
-        }
-        return new int[] { EFFECT_OFF, EFFECT_ON };
+        SubjectState state = subjects.get(subjectId);
+        return state != null && state.hasParameters();
     }
 
     /**
@@ -631,25 +540,22 @@ final class GtMultiblockParameterStore {
      * yet" before anything has touched the mod that owns it.
      * </p>
      */
-    private void refreshEffect(GtMultiblockEntry entry) {
+    private void refreshEffect(GtMultiblockEntry entry, SubjectState state) {
         MultiblockRunningEffect effect = MultiblockRunningEffectRegistry.find(entry);
         if (effect == null) {
-            effectIds.remove(entry.subjectId);
-            effectUnavailable.remove(entry.subjectId);
+            state.effectId = null;
+            state.effectUnavailable = null;
             return;
         }
-        effectIds.put(entry.subjectId, effect.id());
+        state.effectId = effect.id();
         String unavailable = effect.unavailableReason();
-        String previous = effectUnavailable.get(entry.subjectId);
+        String previous = state.effectUnavailable;
+        state.effectUnavailable = unavailable;
         if (unavailable == null) {
-            if (previous != null) {
-                effectUnavailable.remove(entry.subjectId);
-                invalidate(entry.subjectId);
-            }
+            if (previous != null) invalidate(state);
             return;
         }
         if (!unavailable.equals(previous)) {
-            effectUnavailable.put(entry.subjectId, unavailable);
             WikiShot.LOG.info(
                 "GT multiblock running effect unavailable: module={}, subject={}, effect={}, reason={}",
                 GtMultiblockModule.ID,
@@ -659,92 +565,16 @@ final class GtMultiblockParameterStore {
         }
     }
 
-    /**
-     * Decides whether this machine's structure contains coils worth switching, by asking the structure itself.
-     *
-     * <p>
-     * The probe is one ordinary build at the machine's current defaults, and it is remembered once it has an
-     * answer — true or false. A build that failed is not an answer, so it is left unremembered and tried again on
-     * the next open rather than being cached as "no coils", which would strand the machine permanently.
-     * </p>
-     *
-     * <p>
-     * The default variant is what gets asked. A structure only reachable at another variant would be missed, which
-     * is a deliberate limit: probing every variant would multiply the cost of opening a large machine, and a
-     * missing running-state control is a smaller failure than a slow one.
-     * </p>
-     */
-    private void refreshCoil(World source, GtMultiblockEntry entry) {
-        String unavailable = GtHeatingCoilAdapter.unavailableReason();
-        if (!unavailable.isEmpty()) {
-            coilUnavailable.put(entry.subjectId, unavailable);
-            return;
-        }
-        // Presence, deliberately: this is "have we already asked", and "no coils" is an answer worth keeping.
-        if (coilSupported.containsKey(entry.subjectId)) return;
-        GtHeatingCoilPlan plan = MultiblockConstructionDriver
-            .probeCoils(source, entry, structureParameters(entry.subjectId));
-        if (plan == null) return;
-        coilSupported.put(entry.subjectId, Boolean.valueOf(plan.supported()));
-        parameterRevision.incrementAndGet();
-        WikiShot.LOG.info(
-            "GT multiblock coil running state probed: module={}, subject={}, supported={}, slots={}",
-            GtMultiblockModule.ID,
-            entry.subjectId,
-            Boolean.valueOf(plan.supported()),
-            Integer.valueOf(plan.size()));
-    }
-
-    /**
-     * Asks one built structure whether it contains beacons, and how many of them the structure covers.
-     *
-     * <p>
-     * A build that failed is not an answer, exactly as for coils: it is retried next time rather than remembered
-     * as "this machine has no beacons".
-     * </p>
-     */
-    private void refreshBeacon(World source, GtMultiblockEntry entry) {
-        String unavailable = BeaconBeamAdapter.unavailableReason();
-        if (!unavailable.isEmpty()) {
-            beaconUnavailable.put(entry.subjectId, unavailable);
-            return;
-        }
-        // Presence, deliberately: "have we already asked", and "no beacons" is an answer worth keeping.
-        if (beaconSupported.containsKey(entry.subjectId)) return;
-        BeaconBeamPlan plan = MultiblockConstructionDriver
-            .probeBeacons(source, entry, structureParameters(entry.subjectId));
-        if (plan == null) return;
-        beaconSupported.put(entry.subjectId, Boolean.valueOf(plan.supported()));
-        if (plan.supported()) beaconCovered.put(entry.subjectId, Integer.valueOf(plan.blockedCount()));
-        parameterRevision.incrementAndGet();
-        WikiShot.LOG.info(
-            "GT multiblock beacon beam probed: module={}, subject={}, supported={}, count={}, covered={}",
-            GtMultiblockModule.ID,
-            entry.subjectId,
-            Boolean.valueOf(plan.supported()),
-            Integer.valueOf(plan.size()),
-            Integer.valueOf(plan.blockedCount()));
-    }
-
-    /** The beam row, in the same shape as every other enumeration the GUI renders. */
-    private static SubjectParameter beaconSwitch(String tooltip, boolean switchable) {
+    private static SubjectParameter blockSwitch(String id, GtRuntimeBlockCapabilities.Switch capability, String tooltip,
+        String inactiveLabel, String activeLabel) {
+        String key = "gui.wikishot.multiblock.parameter." + id;
+        int[] values = capability.values();
         List<SubjectParameterOption> options = new ArrayList<>();
-        options.add(
-            new SubjectParameterOption(
-                Integer.toString(BEACON_OFF),
-                localized("gui.wikishot.multiblock.parameter.beacon_beam.off")));
-        if (switchable) {
-            options.add(
-                new SubjectParameterOption(
-                    Integer.toString(BEACON_ON),
-                    localized("gui.wikishot.multiblock.parameter.beacon_beam.on")));
+        for (int index = 0; index < values.length; index++) {
+            String label = index == 0 ? inactiveLabel : activeLabel;
+            options.add(new SubjectParameterOption(Integer.toString(values[index]), localized(key + "." + label)));
         }
-        return SubjectParameter.enumeration(
-            BEACON_BEAM_PARAMETER,
-            localized("gui.wikishot.multiblock.parameter.beacon_beam"),
-            tooltip,
-            options,
-            Integer.toString(BEACON_OFF));
+        return SubjectParameter.enumeration(id, localized(key), tooltip, options, Integer.toString(values[0]));
     }
 
     /** Says what will actually be shown, including the case where the structure itself hides the beam. */
@@ -761,27 +591,6 @@ final class GtMultiblockParameterStore {
         return localized("gui.wikishot.multiblock.parameter.beacon_beam.unavailable", String.valueOf(reason));
     }
 
-    /** The coil running-state row, in the same shape as every other enumeration the GUI renders. */
-    private static SubjectParameter coilSwitch(String tooltip, boolean switchable) {
-        List<SubjectParameterOption> options = new ArrayList<>();
-        options.add(
-            new SubjectParameterOption(
-                Integer.toString(COIL_STOPPED),
-                localized("gui.wikishot.multiblock.parameter.coil_runtime.stopped")));
-        if (switchable) {
-            options.add(
-                new SubjectParameterOption(
-                    Integer.toString(COIL_WORKING),
-                    localized("gui.wikishot.multiblock.parameter.coil_runtime.working")));
-        }
-        return SubjectParameter.enumeration(
-            COIL_RUNTIME_PARAMETER,
-            localized("gui.wikishot.multiblock.parameter.coil_runtime"),
-            tooltip,
-            options,
-            Integer.toString(COIL_STOPPED));
-    }
-
     private static String coilTooltip() {
         return localized(
             "gui.wikishot.multiblock.parameter.coil_runtime.tooltip",
@@ -792,8 +601,8 @@ final class GtMultiblockParameterStore {
         return localized("gui.wikishot.multiblock.parameter.coil_runtime.unavailable", String.valueOf(reason));
     }
 
-    private void invalidate(String subjectId) {
-        contentRevisions.put(subjectId, Long.valueOf(revisionSource.incrementAndGet()));
+    private void invalidate(SubjectState state) {
+        state.contentRevision = revisionSource.incrementAndGet();
         parameterRevision.incrementAndGet();
     }
 
@@ -814,15 +623,14 @@ final class GtMultiblockParameterStore {
      * </p>
      */
     void ensureMeasured(World source, GtMultiblockEntry entry) {
-        refreshEffect(entry);
-        Measurement existing = measurements.get(entry.subjectId);
-        if (existing != null && existing.fromConstructableData && existing.channelTierLabelsReady) {
-            refreshRuntimeBlockParameters(source, entry);
-            return;
-        }
+        SubjectState state = subjects.computeIfAbsent(entry.subjectId, ignored -> new SubjectState());
+        refreshEffect(entry, state);
+        Measurement existing = state.measurement;
         if (existing != null) {
-            upgradeFromConstructableData(entry, existing);
-            refreshRuntimeBlockParameters(source, entry);
+            if (!existing.fromConstructableData || !existing.channelTierLabelsReady) {
+                upgradeFromConstructableData(entry, state, existing);
+            }
+            refreshRuntimeBlockParameters(source, entry, state);
             return;
         }
 
@@ -836,12 +644,12 @@ final class GtMultiblockParameterStore {
             }
         });
 
-        ChannelMeasurement blockRendererChannels = channelsFromConstructableData(entry);
-        Map<String, int[]> channels = blockRendererChannels == null ? null : blockRendererChannels.tiers;
-        Map<String, Map<Integer, String>> channelTierLabels = blockRendererChannels == null
+        ChannelMeasurement channelTable = blockRendererChannels.apply(entry);
+        Map<String, int[]> channels = channelTable == null ? null : channelTable.tiers;
+        Map<String, Map<Integer, String>> channelTierLabels = channelTable == null
             ? Collections.<String, Map<Integer, String>>emptyMap()
-            : blockRendererChannels.labels;
-        boolean channelTierLabelsReady = blockRendererChannels != null && blockRendererChannels.labelsReady;
+            : channelTable.labels;
+        boolean channelTierLabelsReady = channelTable != null && channelTable.labelsReady;
         String channelSource = channels == null ? "observed" : "blockrenderer";
         boolean fromConstructableData = channels != null;
         Set<String> observed = Collections.emptySet();
@@ -860,15 +668,13 @@ final class GtMultiblockParameterStore {
             }
         }
 
-        measurements.put(
-            entry.subjectId,
-            new Measurement(
-                variants,
-                usableTiers(entry.subjectId, channels),
-                channelTierLabels,
-                channelTierLabelsReady,
-                channelSource,
-                fromConstructableData));
+        state.measurement = new Measurement(
+            variants,
+            usableTiers(entry.subjectId, channels),
+            channelTierLabels,
+            channelTierLabelsReady,
+            channelSource,
+            fromConstructableData);
         parameterRevision.incrementAndGet();
         WikiShot.LOG.info(
             "GT multiblock parameters established: module={}, subject={}, variants={}, channelSource={}, "
@@ -887,7 +693,7 @@ final class GtMultiblockParameterStore {
         // necessarily the machine's measured default: Industrial Magic Matrix is a concrete counterexample —
         // the fallback probe found zero beacons while the immediately following measured build contained six,
         // and the false answer was then cached for the rest of the client session.
-        refreshRuntimeBlockParameters(source, entry);
+        refreshRuntimeBlockParameters(source, entry, state);
     }
 
     /**
@@ -900,12 +706,34 @@ final class GtMultiblockParameterStore {
      * that once would permanently hide a valid control until the game restarted.
      * </p>
      */
-    private void refreshRuntimeBlockParameters(World source, GtMultiblockEntry entry) {
-        refreshCoil(source, entry);
-        refreshBeacon(source, entry);
-        // Never needs the world it is passed: unlike the two above, this one asks the controller's class, not a
-        // built structure, so there is nothing to build and nothing that can fail.
-        refreshRotor(entry);
+    private void refreshRuntimeBlockParameters(World source, GtMultiblockEntry entry, SubjectState state) {
+        GtRuntimeBlockCapabilities blocks = state.runtimeBlocks;
+        if (blocks.probeCoils(
+            GtHeatingCoilAdapter.unavailableReason(),
+            () -> MultiblockConstructionDriver
+                .probeCoils(source, entry, structureParameters(state, state.selectedValues)))) {
+            parameterRevision.incrementAndGet();
+            WikiShot.LOG.info(
+                "GT multiblock coil running state probed: module={}, subject={}, supported={}, slots={}",
+                GtMultiblockModule.ID,
+                entry.subjectId,
+                blocks.coils.visible(),
+                blocks.coils.count());
+        }
+        if (blocks.probeBeacons(
+            BeaconBeamAdapter.unavailableReason(),
+            () -> MultiblockConstructionDriver
+                .probeBeacons(source, entry, structureParameters(state, state.selectedValues)))) {
+            parameterRevision.incrementAndGet();
+            WikiShot.LOG.info(
+                "GT multiblock beacon beam probed: module={}, subject={}, supported={}, count={}, covered={}",
+                GtMultiblockModule.ID,
+                entry.subjectId,
+                blocks.beacons.visible(),
+                blocks.beacons.count(),
+                blocks.coveredBeacons());
+        }
+        refreshRotor(entry, state);
     }
 
     /**
@@ -928,18 +756,15 @@ final class GtMultiblockParameterStore {
      * previous answer is left alone rather than being replaced by "this machine has no rotor".
      * </p>
      */
-    private void refreshRotor(GtMultiblockEntry entry) {
+    private void refreshRotor(GtMultiblockEntry entry, SubjectState state) {
         GtMultiblockAccess.Resolved access = GtMultiblockAccess.resolved();
         if (access == null) return;
         Object prototype = entry.prototype(access);
         if (prototype == null) return;
         GtRotorOverlayCapability capability = GtRotorOverlayCapability.of(prototype.getClass());
-        GtRotorOverlayCapability previous = rotorCapabilities.get(entry.subjectId);
-        if (capability == previous) return;
-        if (capability == null) {
-            rotorCapabilities.remove(entry.subjectId);
-        } else {
-            rotorCapabilities.put(entry.subjectId, capability);
+        if (capability == state.rotor) return;
+        state.rotor = capability;
+        if (capability != null) {
             WikiShot.LOG.info(
                 "GT multiblock rotor overlay available: module={}, subject={}, capability={}, controller={}, "
                     + "drawnBy={}, states={}",
@@ -951,24 +776,7 @@ final class GtMultiblockParameterStore {
                 capability.targetClassName(),
                 capability.states());
         }
-        invalidate(entry.subjectId);
-    }
-
-    /**
-     * Whether the rotor row belongs on this machine.
-     *
-     * <p>
-     * {@code containsKey} is the right test here, unlike the coil and beacon rows: the map holds only machines that
-     * are in a rotor family, so absence means "this machine has no rotor overlay", which is a real answer and the
-     * common one.
-     * </p>
-     */
-    private boolean rotorRowVisible(String subjectId) {
-        return rotorCapabilities.containsKey(subjectId);
-    }
-
-    private boolean rotorSwitchable(String subjectId) {
-        return rotorCapabilities.containsKey(subjectId) && rotorUnavailable(subjectId).isEmpty();
+        invalidate(state);
     }
 
     /**
@@ -981,16 +789,13 @@ final class GtMultiblockParameterStore {
      * machine with no blades and no explanation.
      * </p>
      */
-    private String rotorUnavailable(String subjectId) {
-        GtRotorOverlayCapability capability = rotorCapabilities.get(subjectId);
-        if (capability == null) return "";
+    private static String rotorUnavailable(GtRotorOverlayCapability capability) {
         String entryPoints = GtRotorOverlayAccess.unavailableReason();
         return entryPoints.isEmpty() ? capability.unavailableReason() : entryPoints;
     }
 
     /** Legal rotor states: the family's own set, or only the default when there is nothing to switch. */
-    private int[] rotorValues(String subjectId) {
-        GtRotorOverlayCapability capability = rotorCapabilities.get(subjectId);
+    private static int[] rotorValues(GtRotorOverlayCapability capability) {
         return capability == null ? new int[] { GtRotorState.DEFAULT.value } : capability.stateValues();
     }
 
@@ -1049,20 +854,18 @@ final class GtMultiblockParameterStore {
      * itself and BlockRenderer6343 has nothing to say about them.
      * </p>
      */
-    private void upgradeFromConstructableData(GtMultiblockEntry entry, Measurement existing) {
-        ChannelMeasurement channels = channelsFromConstructableData(entry);
+    private void upgradeFromConstructableData(GtMultiblockEntry entry, SubjectState state, Measurement existing) {
+        ChannelMeasurement channels = blockRendererChannels.apply(entry);
         if (channels == null) return;
         if (existing.fromConstructableData && existing.channelTierLabelsReady == channels.labelsReady
             && existing.channelTierLabels.equals(channels.labels)) return;
-        measurements.put(
-            entry.subjectId,
-            new Measurement(
-                existing.variants,
-                usableTiers(entry.subjectId, channels.tiers),
-                channels.labels,
-                channels.labelsReady,
-                "blockrenderer",
-                true));
+        state.measurement = new Measurement(
+            existing.variants,
+            usableTiers(entry.subjectId, channels.tiers),
+            channels.labels,
+            channels.labelsReady,
+            "blockrenderer",
+            true);
         parameterRevision.incrementAndGet();
         WikiShot.LOG.info(
             "GT multiblock channels upgraded from BlockRenderer6343: module={}, subject={}, previousSource={}, "
@@ -1105,14 +908,13 @@ final class GtMultiblockParameterStore {
         return new ChannelMeasurement(channels, labels, data.tierLabelsReady);
     }
 
-    private static final class ChannelMeasurement {
+    static final class ChannelMeasurement {
 
         private final Map<String, int[]> tiers;
         private final Map<String, Map<Integer, String>> labels;
         private final boolean labelsReady;
 
-        private ChannelMeasurement(Map<String, int[]> tiers, Map<String, Map<Integer, String>> labels,
-            boolean labelsReady) {
+        ChannelMeasurement(Map<String, int[]> tiers, Map<String, Map<Integer, String>> labels, boolean labelsReady) {
             this.tiers = tiers;
             this.labels = labels;
             this.labelsReady = labelsReady;

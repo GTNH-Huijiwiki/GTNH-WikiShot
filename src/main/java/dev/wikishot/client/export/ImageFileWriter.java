@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.Files;
 import java.util.Arrays;
 
@@ -21,6 +22,7 @@ import com.luciad.imageio.webp.WebPImageReaderSpi;
 import com.luciad.imageio.webp.WebPImageWriterSpi;
 import com.luciad.imageio.webp.WebPWriteParam;
 
+import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.ExportFormat;
 
 /** Writes one rendered picture and reads it back before calling it written. */
@@ -34,6 +36,20 @@ final class ImageFileWriter {
     private static final float[] STRUCTURE_QUALITIES = { 0.9F, 0.85F, 0.8F, 0.7F, 0.6F };
 
     private ImageFileWriter() {}
+
+    /** The viewer expects a same-stem WebP, or its prefixed PNG fallback when WebP is unavailable. */
+    static File writeSceneCover(BufferedImage image, File scene, boolean fast) throws IOException {
+        try {
+            return ExportPathResolver.writeCompanion(scene, "", ".webp", file -> writeStructureWebp(image, file, fast));
+        } catch (IOException unavailable) {
+            WikiShot.LOG.warn("WebP scene cover failed, trying the PNG fallback: {}", unavailable.getMessage());
+            return ExportPathResolver.writeCompanion(
+                scene,
+                "Structures-",
+                ".cover.png",
+                file -> writeAndVerify(image, ExportFormat.PNG, file));
+        }
+    }
 
     static void writeAndVerify(BufferedImage image, ExportFormat format, File output) throws IOException {
         if (format == ExportFormat.WEBP) {
@@ -49,7 +65,10 @@ final class ImageFileWriter {
             return;
         }
         if (format != ExportFormat.PNG) throw new IllegalArgumentException("Not a picture format: " + format);
-        if (!ImageIO.write(image, "png", output)) throw new IOException("No PNG writer is available");
+        // The File overload can delete the destination first. Keep the reserved main file in place.
+        try (OutputStream stream = Files.newOutputStream(output.toPath())) {
+            if (!ImageIO.write(image, "png", stream)) throw new IOException("No PNG writer is available");
+        }
         verifySize(ImageIO.read(output), image, output);
     }
 

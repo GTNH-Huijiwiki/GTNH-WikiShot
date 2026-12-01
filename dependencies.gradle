@@ -10,4 +10,9 @@ dependencies {
         attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 11) }
     }
     compileOnly("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
+    // The game supplies Kotlin through Forgelin; headless WebP tests use the same encoder directly.
+    testRuntimeOnly("org.jetbrains.kotlin:kotlin-stdlib:2.4.0")
 }

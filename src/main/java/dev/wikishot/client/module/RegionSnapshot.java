@@ -68,9 +68,9 @@ final class RegionSnapshot implements BlockScene {
     private final List<RegionTileEntitySnapshot> tileEntities;
     private final List<RegionEntitySnapshot> entities;
 
-    private RegionSnapshot(RegionSelection selection, int minimumX, int minimumY, int minimumZ, int maximumX,
-        int maximumY, int maximumZ, int sizeX, int sizeZ, int worldHeight, Block[] blocks, int[] metadata,
-        int[] brightness, byte[] power, BiomeGenBase[] biomes, List<RegionTileEntitySnapshot> tileEntities,
+    RegionSnapshot(RegionSelection selection, int minimumX, int minimumY, int minimumZ, int maximumX, int maximumY,
+        int maximumZ, int sizeX, int sizeZ, int worldHeight, Block[] blocks, int[] metadata, int[] brightness,
+        byte[] power, BiomeGenBase[] biomes, List<RegionTileEntitySnapshot> tileEntities,
         List<RegionEntitySnapshot> entities, int nonAirBlocks, int tileEntityCount, int tileEntityCaptureFailures,
         int entityCaptureFailures, int anchorBlocks, int extendedMetadataBlocks, int maximumMetadata, long worldTime,
         long captureNanos) {

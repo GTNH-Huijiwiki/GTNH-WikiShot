@@ -1,6 +1,7 @@
 package dev.wikishot.client.gui;
 
 import java.io.File;
+import java.util.List;
 import java.util.Locale;
 
 import net.minecraft.client.Minecraft;
@@ -72,6 +73,7 @@ final class GuiPreviewController implements AutoCloseable {
 
         if (selectionChanged) {
             closeSession();
+            calibrator.clear();
             adaptiveLongEdge = DEFAULT_LONG_EDGE;
             consecutiveSlowFrames = 0;
         }
@@ -188,23 +190,24 @@ final class GuiPreviewController implements AutoCloseable {
         }
     }
 
-    /**
-     * @param previewed whether the snapshot asks for what the preview already shows. If not, the export opens a
-     *                  session of its own; it still frames the picture with the preview's calibration, so the variants
-     *                  of one subject come out at the same size and position.
-     */
-    ExportResult export(ExportRequest snapshot, boolean previewed) {
-        if (state == State.CLOSED) return ExportResult.failure("Preview is closed", 0L);
-        if (module == null || subject == null || snapshot == null) {
-            return ExportResult.failure("Select a preview subject before exporting", 0L);
+    /** All variants from a click share one framing, even if the preview has since moved to another subject. */
+    String export(RenderModule exportModule, RenderSubjectDescriptor capturedSubject, ExportRequest request,
+        List<ExportRequest> variants) {
+        if (state == State.CLOSED) return "Preview is closed";
+        boolean sameContent = module == exportModule && subject != null
+            && subject.id.equals(request.subjectId)
+            && subject.contentRevision == capturedSubject.contentRevision;
+        SilhouetteCameraCalibrator framing = sameContent ? calibrator : new SilhouetteCameraCalibrator();
+        String status = "";
+        for (ExportRequest variant : variants) {
+            boolean borrow = sameContent && variant.subjectParameters.equals(request.subjectParameters);
+            ExportResult result = exportService
+                .export(exportModule, variant, borrow ? session : null, framing, "gui-export", "immediate");
+            status = result.message;
+            if (!result.success) break;
+            lastExportOutput = result.output;
         }
-        if (!module.descriptor().id.equals(snapshot.moduleId) || !subject.id.equals(snapshot.subjectId)) {
-            return ExportResult.failure("Selection changed before export", 0L);
-        }
-        ExportResult result = exportService
-            .export(module, snapshot, previewed ? session : null, calibrator, "gui-export", "immediate");
-        if (result.success) lastExportOutput = result.output;
-        return result;
+        return status;
     }
 
     void retry() {

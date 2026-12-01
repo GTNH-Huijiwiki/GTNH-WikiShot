@@ -29,6 +29,11 @@ public interface RenderModule {
         return openSession(subjectId);
     }
 
+    /** Retains replaceable content for a later export. Registry-backed subjects can be opened directly by ID. */
+    default ExportSubjectSnapshot captureExportSubject(String subjectId, Map<String, String> parameterOverrides) {
+        return null;
+    }
+
     /** Suggested file stem before sanitization; the path policy adds extension and collision suffixes. */
     String exportFileStem(String subjectId);
 

@@ -3,9 +3,11 @@ package dev.wikishot.client.export;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.io.Writer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
@@ -21,7 +23,6 @@ import dev.wikishot.client.gui.contract.BackgroundSettings;
 import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.RenderModule;
-import dev.wikishot.client.gui.contract.RenderSubjectDescriptor;
 import dev.wikishot.client.gui.contract.RenderSubjectSession;
 import dev.wikishot.client.gui.contract.StructureCapture;
 import dev.wikishot.client.render.CameraState;
@@ -47,9 +48,6 @@ public final class ExportService {
     private final RenderCache cache;
     private boolean animations = true;
     private boolean reuse = true;
-    /** The files and the base name of the export in progress, for the cache. */
-    private final List<File> written = new ArrayList<>();
-    private String stemOfLastExport = "";
 
     public ExportService(Minecraft minecraft) {
         if (minecraft == null) throw new IllegalArgumentException("Minecraft is required");
@@ -75,7 +73,7 @@ public final class ExportService {
         String key;
         try {
             key = cache.key(request, animations);
-            File restored = cache.restore(key, request, new Date());
+            ExportFiles restored = cache.restore(key, request, new Date());
             if (restored != null) {
                 WikiShot.LOG.info(
                     "Export PASS (cached): channel={}, correlation={}, module={}, subject={}, output={}",
@@ -83,29 +81,25 @@ public final class ExportService {
                     correlationId,
                     request.moduleId,
                     request.subjectId,
-                    restored.getAbsolutePath());
-                return ExportResult.success(restored, System.nanoTime() - started);
+                    restored.main.getAbsolutePath());
+                long elapsed = System.nanoTime() - started;
+                return request.format.isImage() ? ExportResult.pictureSuccess(restored, elapsed)
+                    : ExportResult.structureSuccess(restored, "cached", elapsed);
             }
         } catch (IOException | RuntimeException failure) {
             WikiShot.LOG.warn("Export cache unavailable: subject={}", request.subjectId, failure);
             return export(module, request, null, batchCalibrator, channel, correlationId);
         }
-        written.clear();
         ExportResult result = export(module, request, null, batchCalibrator, channel, correlationId);
-        if (result.success) {
-            List<File> companions = new ArrayList<>(written);
-            companions.remove(result.output);
-            cache.store(key, request, stemOfLastExport, result.output, companions);
-        }
+        if (result.success) cache.store(key, result.files);
         return result;
     }
 
     public ExportResult export(RenderModule module, ExportRequest request, RenderSubjectSession borrowedSession,
         SilhouetteCameraCalibrator calibrationCache, String channel, String correlationId) {
-        written.clear();
-        stemOfLastExport = "";
         long started = System.nanoTime();
-        RenderSubjectSession session = borrowedSession;
+        // A live preview can share the catalog ID of an older captured selection.
+        RenderSubjectSession session = request != null && request.hasFrozenSubject() ? null : borrowedSession;
         boolean ownsSession = session == null;
         Date exportDate = new Date();
         String runId = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(exportDate) + "-"
@@ -114,7 +108,7 @@ public final class ExportService {
         try (RenderClock clock = RenderClock.hold(); OffscreenRenderer.Frames frames = new OffscreenRenderer.Frames()) {
             validate(module, request, session, calibrationCache);
             RenderEnvironmentGate.validate(minecraft, runId, channel, request.output.width, request.output.height);
-            if (session == null) session = module.openSession(request.subjectId, request.subjectParameters);
+            if (session == null) session = request.openSession(module);
             if (request.format == ExportFormat.LIGHTNING_SCENE) {
                 return exportScene(
                     module,
@@ -155,21 +149,29 @@ public final class ExportService {
             // Checked before a path is allocated: a frame that drew nothing must leave no file behind and must
             // not consume a name in a dump directory, or the next run's report would point at a useless PNG.
             rejectEmptyRender(rendered.image, request);
-            File output = ExportPathResolver.allocate(
-                minecraft.mcDataDir,
-                request.moduleId,
-                baseName(module, request),
-                request.format.extension,
-                exportDate);
-            if (module.supportsStructureExport() && request.format == ExportFormat.WEBP) {
-                ImageFileWriter.writeStructureWebp(rendered.image.image, output, request.output.fastStructureWebp);
-            } else {
-                ImageFileWriter.writeAndVerify(rendered.image.image, request.format, output);
-            }
-            stemOfLastExport = baseName(module, request);
-            written.add(output);
-            if (animate) {
-                writeAnimation(clock, frames, picture, session, rendered.image.image, drawn, output, request.subjectId);
+            String stem = baseName(module, request);
+            ExportFiles files;
+            try (ExportPathResolver.ReservedMain main = ExportPathResolver
+                .reserve(minecraft.mcDataDir, request.moduleId, stem, request.format.extension, exportDate)) {
+                if (module.supportsStructureExport() && request.format == ExportFormat.WEBP) {
+                    ImageFileWriter
+                        .writeStructureWebp(rendered.image.image, main.file, request.output.fastStructureWebp);
+                } else {
+                    ImageFileWriter.writeAndVerify(rendered.image.image, request.format, main.file);
+                }
+                File animation = animate
+                    ? writeAnimation(
+                        clock,
+                        frames,
+                        picture,
+                        session,
+                        rendered.image.image,
+                        drawn,
+                        main.file,
+                        request.subjectId)
+                    : null;
+                files = ExportFiles.written(stem, main.file, animation);
+                main.commit();
             }
             long elapsed = System.nanoTime() - started;
             WikiShot.LOG.info(
@@ -180,7 +182,7 @@ public final class ExportService {
                 correlationId,
                 request.moduleId,
                 request.subjectId,
-                output.getAbsolutePath(),
+                files.main.getAbsolutePath(),
                 request.output.width,
                 request.output.height,
                 background.transparent,
@@ -189,11 +191,11 @@ public final class ExportService {
                 decimal(request.camera.orthographicScale),
                 decimal(request.camera.screenOffsetX),
                 decimal(request.camera.screenOffsetY),
-                output.length(),
+                files.main.length(),
                 millis(rendered.renderNanos),
                 millis(rendered.readbackNanos),
                 millis(elapsed));
-            return ExportResult.success(output, elapsed);
+            return ExportResult.pictureSuccess(files, elapsed);
         } catch (VirtualMachineError fatal) {
             WikiShot.LOG.fatal(
                 "Export JVM-level failure: channel={}, correlation={}, module={}, subject={}",
@@ -269,7 +271,7 @@ public final class ExportService {
         }
         String stem = baseName(module, request);
         LightningSceneExporter.Report report = LightningSceneExporter
-            .capture(capture, stem, subjectLabel(module, request.subjectId));
+            .capture(capture, stem, request.subjectLabel(module));
         int width = request.output.width;
         int height = request.output.height;
         CameraState camera = frame(request, session, calibrationCache, width, height, started);
@@ -281,12 +283,14 @@ public final class ExportService {
                 .supersampled(samples(module, width, height)),
             session::render);
         if (cover.image.visiblePixels <= 0) throw new EmptyRenderException("the scene cover came out empty");
-        File output = ExportPathResolver
-            .allocate(minecraft.mcDataDir, request.moduleId, stem, request.format.extension, exportDate);
-        LightningSceneExporter.write(report, ViewerCamera.initialView(camera, width, height, capture), output);
-        stemOfLastExport = stem;
-        written.add(output);
-        written.add(writeCover(cover.image, output, request.output.fastStructureWebp));
+        ExportFiles files = writeSceneFiles(
+            minecraft.mcDataDir,
+            request,
+            stem,
+            exportDate,
+            cover.image.image,
+            output -> LightningSceneExporter
+                .write(report, ViewerCamera.initialView(camera, width, height, capture), output));
         long elapsed = System.nanoTime() - started;
         WikiShot.LOG.info(
             "Export PASS: channel={}, correlation={}, module={}, subject={}, format=lightning, output={}, {}, "
@@ -295,51 +299,50 @@ public final class ExportService {
             correlationId,
             request.moduleId,
             request.subjectId,
-            output.getAbsolutePath(),
+            files.main.getAbsolutePath(),
             report.summary(),
-            output.length(),
+            files.main.length(),
             millis(elapsed));
-        return ExportResult.structureSuccess(output, report.summary(), elapsed);
+        return ExportResult.structureSuccess(files, report.summary(), elapsed);
     }
 
-    /**
-     * The wiki looks up the cover by the scene's exact base name. Intentionally overwrite an earlier same-name
-     * picture, including one encoded with another WebP preset, so the viewer shows the cover from this scene export.
-     * Java 8 uses the viewer's PNG fallback name.
-     */
-    private static File writeCover(RenderedImage cover, File scene, boolean fast) throws IOException {
-        String name = scene.getName();
-        int extension = name.lastIndexOf('.');
-        String base = extension < 0 ? name : name.substring(0, extension);
-        File webp = new File(scene.getParentFile(), base + "." + ExportFormat.WEBP.extension);
-        try {
-            ImageFileWriter.writeStructureWebp(cover.image, webp, fast);
-            return webp;
-        } catch (IOException unavailable) {
-            WikiShot.LOG.warn("Scene cover written as PNG, WebP failed: {}", unavailable.getMessage());
-            File png = new File(scene.getParentFile(), "Structures-" + base + ".cover.png");
-            ImageFileWriter.writeAndVerify(cover.image, ExportFormat.PNG, png);
-            return png;
+    @FunctionalInterface
+    interface SceneWriter {
+
+        void write(Writer output) throws Exception;
+    }
+
+    static ExportFiles writeSceneFiles(File minecraftDirectory, ExportRequest request, String stem, Date date,
+        BufferedImage cover, SceneWriter sceneWriter) throws Exception {
+        try (ExportPathResolver.ReservedMain main = ExportPathResolver
+            .reserve(minecraftDirectory, request.moduleId, stem, ExportFormat.LIGHTNING_SCENE.extension, date)) {
+            try (Writer json = Files
+                .newBufferedWriter(main.file.toPath(), StandardCharsets.UTF_8, StandardOpenOption.WRITE)) {
+                sceneWriter.write(json);
+            }
+            File companion = ImageFileWriter.writeSceneCover(cover, main.file, request.output.fastStructureWebp);
+            ExportFiles files = ExportFiles.written(stem, main.file, companion);
+            main.commit();
+            return files;
         }
     }
 
     /** Writes one loop next to a picture of a running machine, if anything in it moves. */
-    private void writeAnimation(RenderClock clock, OffscreenRenderer.Frames frames, OffscreenRenderRequest picture,
-        RenderSubjectSession session, BufferedImage still, List<TextureAtlasSprite> drawn, File output,
-        String subjectId) {
+    private static File writeAnimation(RenderClock clock, OffscreenRenderer.Frames frames,
+        OffscreenRenderRequest picture, RenderSubjectSession session, BufferedImage still,
+        List<TextureAtlasSprite> drawn, File output, String subjectId) {
         long started = System.nanoTime();
         try {
             AnimationRecorder.Recording recording = AnimationRecorder
                 .record(clock, still, drawn, () -> frames.render(picture, session::render).image.image);
-            if (recording == null) return;
+            if (recording == null) return null;
             AnimationBudget.Fitted animation = AnimationBudget.fit(recording.frames, recording.frameMillis);
-            if (animation == null) return;
-            String name = output.getName();
-            File file = new File(
-                output.getParentFile(),
-                name.substring(0, name.lastIndexOf('.')) + ANIMATION_NAME + ".webp");
-            Files.write(file.toPath(), animation.file);
-            written.add(file);
+            if (animation == null) return null;
+            File file = ExportPathResolver.writeCompanion(
+                output,
+                "",
+                ANIMATION_NAME + ".webp",
+                target -> Files.write(target.toPath(), animation.file));
             WikiShot.LOG.info(
                 "Animation written: subject={}, output={}, bytes={}, {}, {}, elapsedMs={}",
                 subjectId,
@@ -348,22 +351,17 @@ public final class ExportService {
                 recording.summary,
                 animation.summary,
                 millis(System.nanoTime() - started));
+            return file;
         } catch (Exception | LinkageError | OutOfMemoryError failure) {
             // The static picture is already written and verified; an animation failure degrades to still-only.
             WikiShot.LOG.warn("Animation skipped for {}; keeping still picture", subjectId, failure);
+            return null;
         }
     }
 
     private static String baseName(RenderModule module, ExportRequest request) {
         String prefix = module.supportsStructureExport() ? STRUCTURE_PREFIX : "";
-        return prefix + module.exportFileStem(request.subjectId, request.subjectParameters) + request.fileSuffix;
-    }
-
-    private static String subjectLabel(RenderModule module, String subjectId) {
-        for (RenderSubjectDescriptor subject : module.snapshotSubjects().entries) {
-            if (subject.id.equals(subjectId)) return subject.displayName();
-        }
-        return subjectId;
+        return prefix + request.exportFileStem(module) + request.fileSuffix;
     }
 
     public void clearCalibrationCache() {
