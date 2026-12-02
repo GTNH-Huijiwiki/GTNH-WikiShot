@@ -71,14 +71,24 @@ interface BlockScene {
 
     int metadata(int x, int y, int z);
 
-    /** Packed sky/block brightness before the lighting profile is applied. */
-    int rawBrightness(int x, int y, int z);
+    /** The captured lightmap, saved channels and scalar levels of one cell. */
+    int lightSample(int x, int y, int z);
+
+    /** Packed sky/block light for rendering, including neighbor brightness, before the lighting profile is applied. */
+    default int rawBrightness(int x, int y, int z) {
+        return RegionLightSample.lightmap(lightSample(x, y, z));
+    }
 
     int power(int x, int y, int z, int direction);
 
     BiomeGenBase biome(int x, int z);
 
     int worldHeight();
+
+    /** Daylight reduction from the captured sky and weather. Synthetic scenes use full daylight. */
+    default int skylightSubtracted() {
+        return 0;
+    }
 
     long worldTime();
 

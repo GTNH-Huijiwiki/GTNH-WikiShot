@@ -57,7 +57,6 @@ import dev.wikishot.selection.BlockPosition;
  */
 final class SyntheticBlockScene implements BlockScene {
 
-    private static final int FULL_BRIGHTNESS = 0x00F000F0;
     private static final int WORLD_HEIGHT = 256;
 
     private final String sceneId;
@@ -212,8 +211,8 @@ final class SyntheticBlockScene implements BlockScene {
     }
 
     @Override
-    public int rawBrightness(int x, int y, int z) {
-        return FULL_BRIGHTNESS;
+    public int lightSample(int x, int y, int z) {
+        return RegionLightSample.FULL_BRIGHT;
     }
 
     @Override

@@ -36,8 +36,6 @@ import dev.wikishot.selection.RegionSelection;
  */
 final class RegionSnapshot implements BlockScene {
 
-    private static final int FULL_BRIGHTNESS = 0x00F000F0;
-
     final RegionSelection selection;
     final int nonAirBlocks;
     final int tileEntityCount;
@@ -60,17 +58,18 @@ final class RegionSnapshot implements BlockScene {
     private final int sizeX;
     private final int sizeZ;
     private final int worldHeight;
+    private final int skylightSubtracted;
     private final Block[] blocks;
     private final int[] metadata;
-    private final int[] brightness;
+    private final int[] lightSamples;
     private final byte[] power;
     private final BiomeGenBase[] biomes;
     private final List<RegionTileEntitySnapshot> tileEntities;
     private final List<RegionEntitySnapshot> entities;
 
     RegionSnapshot(RegionSelection selection, int minimumX, int minimumY, int minimumZ, int maximumX, int maximumY,
-        int maximumZ, int sizeX, int sizeZ, int worldHeight, Block[] blocks, int[] metadata, int[] brightness,
-        byte[] power, BiomeGenBase[] biomes, List<RegionTileEntitySnapshot> tileEntities,
+        int maximumZ, int sizeX, int sizeZ, int worldHeight, int skylightSubtracted, Block[] blocks, int[] metadata,
+        int[] lightSamples, byte[] power, BiomeGenBase[] biomes, List<RegionTileEntitySnapshot> tileEntities,
         List<RegionEntitySnapshot> entities, int nonAirBlocks, int tileEntityCount, int tileEntityCaptureFailures,
         int entityCaptureFailures, int anchorBlocks, int extendedMetadataBlocks, int maximumMetadata, long worldTime,
         long captureNanos) {
@@ -84,9 +83,10 @@ final class RegionSnapshot implements BlockScene {
         this.sizeX = sizeX;
         this.sizeZ = sizeZ;
         this.worldHeight = worldHeight;
+        this.skylightSubtracted = skylightSubtracted;
         this.blocks = blocks;
         this.metadata = metadata;
-        this.brightness = brightness;
+        this.lightSamples = lightSamples;
         this.power = power;
         this.biomes = biomes;
         this.tileEntities = Collections.unmodifiableList(new ArrayList<>(tileEntities));
@@ -142,7 +142,7 @@ final class RegionSnapshot implements BlockScene {
         // IBlockAccess metadata is an int. GTNH's extended-metadata patches use values above 255 (GT frames
         // additionally use bit 4096), so narrowing this snapshot to a byte changes block appearance.
         int[] metadata = new int[cells];
-        int[] brightness = new int[cells];
+        int[] lightSamples = new int[cells];
         byte[] power = new byte[Math.multiplyExact(cells, 6)];
         BiomeGenBase[] biomes = new BiomeGenBase[Math.multiplyExact(sizeX, sizeZ)];
         List<RegionTileEntitySnapshot> tileEntities = new ArrayList<>();
@@ -192,12 +192,13 @@ final class RegionSnapshot implements BlockScene {
                     int index = ((y - minimumY) * sizeZ + z - minimumZ) * sizeX + x - minimumX;
                     if (y < 0 || y >= worldHeight) {
                         blocks[index] = Blocks.air;
-                        brightness[index] = FULL_BRIGHTNESS;
+                        lightSamples[index] = RegionLightSample.FULL_BRIGHT;
                         continue;
                     }
                     try {
                         Block block = world.getBlock(x, y, z);
                         if (block == null) block = Blocks.air;
+                        lightSamples[index] = RegionLightSample.capture(world, block, x, y, z);
                         if (WikiShotBlocks.isSelectionAnchor(block)) {
                             // Selection anchors are a real-world aiming aid and nothing else. They are rewritten to
                             // a plain air cell here, at the snapshot boundary, so no later stage can tell them
@@ -209,13 +210,11 @@ final class RegionSnapshot implements BlockScene {
                             // keep their full int metadata untouched.
                             blocks[index] = Blocks.air;
                             metadata[index] = 0;
-                            brightness[index] = world.getLightBrightnessForSkyBlocks(x, y, z, 0);
                             anchors++;
                             continue;
                         }
                         blocks[index] = block;
                         metadata[index] = world.getBlockMetadata(x, y, z);
-                        brightness[index] = world.getLightBrightnessForSkyBlocks(x, y, z, 0);
                         boolean air = block == Blocks.air || block.isAir(world, x, y, z);
                         if (!air) {
                             for (int direction = 0; direction < 6; direction++) {
@@ -281,9 +280,10 @@ final class RegionSnapshot implements BlockScene {
             sizeX,
             sizeZ,
             worldHeight,
+            world.skylightSubtracted,
             blocks,
             metadata,
-            brightness,
+            lightSamples,
             power,
             biomes,
             tileEntities,
@@ -312,9 +312,9 @@ final class RegionSnapshot implements BlockScene {
     }
 
     @Override
-    public int rawBrightness(int x, int y, int z) {
+    public int lightSample(int x, int y, int z) {
         int index = index(x, y, z);
-        return index < 0 ? FULL_BRIGHTNESS : brightness[index];
+        return index < 0 ? RegionLightSample.FULL_BRIGHT : lightSamples[index];
     }
 
     @Override
@@ -332,6 +332,11 @@ final class RegionSnapshot implements BlockScene {
     @Override
     public int worldHeight() {
         return worldHeight;
+    }
+
+    @Override
+    public int skylightSubtracted() {
+        return skylightSubtracted;
     }
 
     @Override

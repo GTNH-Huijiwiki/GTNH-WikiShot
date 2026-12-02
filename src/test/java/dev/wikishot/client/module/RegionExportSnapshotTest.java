@@ -10,11 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.File;
 import java.util.Collections;
 
-import net.minecraft.block.Block;
 import net.minecraft.client.resources.FolderResourcePack;
 import net.minecraft.client.resources.LanguageManager;
 import net.minecraft.client.resources.SimpleReloadableResourceManager;
-import net.minecraft.world.biome.BiomeGenBase;
 
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +24,6 @@ import dev.wikishot.client.gui.contract.OutputSettings;
 import dev.wikishot.client.gui.contract.RenderSubjectSession;
 import dev.wikishot.client.render.CameraState;
 import dev.wikishot.selection.BlockPosition;
-import dev.wikishot.selection.RegionSelection;
 
 class RegionExportSnapshotTest {
 
@@ -98,35 +95,7 @@ class RegionExportSnapshotTest {
     }
 
     private static RegionSnapshot snapshotAt(int dimension, int x) {
-        BlockPosition point = new BlockPosition(x, 64, 0);
-        RegionSelection selection = new RegionSelection(dimension, point, point);
-        return new RegionSnapshot(
-            selection,
-            x - 1,
-            63,
-            -1,
-            x + 1,
-            65,
-            1,
-            3,
-            3,
-            256,
-            new Block[27],
-            new int[27],
-            new int[27],
-            new byte[27 * 6],
-            new BiomeGenBase[9],
-            Collections.emptyList(),
-            Collections.emptyList(),
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0L,
-            0L);
+        return new RegionSnapshotFixture().singleBlock(dimension, new BlockPosition(x, 64, 0), 0);
     }
 
     private static final class OpenedRegion implements RenderSubjectSession {

@@ -103,6 +103,10 @@ final class RegionLightingProfile {
         return sky << 20 | block << 4;
     }
 
+    int applyScalarBrightness(int level) {
+        return nativeLightmap ? level : STUDIO_SKY_LIGHT;
+    }
+
     int lightmapColor(int skyLight, int blockLight) {
         // Studio profiles are environment light, not world skylight. Some third-party TESRs reset or omit their
         // lightmap UV and therefore sample row zero even after WikiShot supplied a full-sky packed brightness.

@@ -103,8 +103,8 @@ final class BeaconBeamScene implements BlockScene {
     }
 
     @Override
-    public int rawBrightness(int x, int y, int z) {
-        return delegate.rawBrightness(x, y, z);
+    public int lightSample(int x, int y, int z) {
+        return delegate.lightSample(x, y, z);
     }
 
     @Override
@@ -120,6 +120,11 @@ final class BeaconBeamScene implements BlockScene {
     @Override
     public int worldHeight() {
         return delegate.worldHeight();
+    }
+
+    @Override
+    public int skylightSubtracted() {
+        return delegate.skylightSubtracted();
     }
 
     @Override
