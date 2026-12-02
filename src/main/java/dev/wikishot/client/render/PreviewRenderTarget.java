@@ -26,6 +26,7 @@ public final class PreviewRenderTarget implements AutoCloseable {
         valid = false;
         try {
             drainPreviousGlErrors();
+            guard.prepareFramebuffer();
             ensureSize(width, height);
             framebuffer.setFramebufferColor(clearRed, clearGreen, clearBlue, clearAlpha);
             framebuffer.bindFramebuffer(true);
@@ -39,11 +40,11 @@ public final class PreviewRenderTarget implements AutoCloseable {
                 callback.render();
             }
             verifyNoGlError("preview-callback");
-            valid = true;
         } finally {
             guard.close();
         }
         verifyNoGlError("preview-state-restore");
+        valid = true;
         return System.nanoTime() - started;
     }
 
@@ -94,7 +95,11 @@ public final class PreviewRenderTarget implements AutoCloseable {
 
     private void ensureSize(int requestedWidth, int requestedHeight) {
         if (framebuffer != null && width == requestedWidth && height == requestedHeight) return;
-        if (framebuffer != null) framebuffer.deleteFramebuffer();
+        if (framebuffer != null) {
+            framebuffer.deleteFramebuffer();
+            framebuffer = null;
+            width = height = 0;
+        }
         framebuffer = new Framebuffer(requestedWidth, requestedHeight, true);
         width = requestedWidth;
         height = requestedHeight;

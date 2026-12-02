@@ -32,6 +32,9 @@ public final class RenderStateGuard implements AutoCloseable {
     private final int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
     private final float brightnessX = OpenGlHelper.lastBrightnessX;
     private final float brightnessY = OpenGlHelper.lastBrightnessY;
+    private int renderbuffer;
+    private int pixelUnpackBuffer;
+    private boolean framebufferPrepared;
     private boolean closed;
 
     public RenderStateGuard() {
@@ -43,6 +46,16 @@ public final class RenderStateGuard implements AutoCloseable {
         pushTextureMatrix(OpenGlHelper.lightmapTexUnit);
         OpenGlHelper.setActiveTexture(activeTexture);
         GL11.glMatrixMode(matrixMode);
+    }
+
+    /** Vanilla allocates its colour texture from a null client pointer and binds a depth renderbuffer. */
+    void prepareFramebuffer() {
+        if (!framebufferPrepared) {
+            renderbuffer = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
+            pixelUnpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+            framebufferPrepared = true;
+        }
+        GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
     }
 
     void preparePixelReadback() {
@@ -68,6 +81,10 @@ public final class RenderStateGuard implements AutoCloseable {
         GL30.glBindVertexArray(vertexArray);
         GL11.glPopClientAttrib();
         GL11.glPopAttrib();
+        if (framebufferPrepared) {
+            GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, renderbuffer);
+            GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, pixelUnpackBuffer);
+        }
         // Angelica's attribute stacks do not cover these pixel-store and modern rasterization states.
         restoreEnable(GL30.GL_RASTERIZER_DISCARD, rasterizerDiscard);
         if (!openGlEs) {

@@ -11,8 +11,6 @@ import net.minecraft.client.shader.Framebuffer;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
-import org.lwjgl.opengl.GL15;
-import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GLContext;
 
@@ -35,8 +33,6 @@ public final class OffscreenRenderer {
         Math.multiplyExact(Math.multiplyExact(renderWidth, renderHeight), Integer.BYTES);
         long totalStarted = System.nanoTime();
         RenderStateGuard guard = new RenderStateGuard();
-        int previousRenderbuffer = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
-        int previousUnpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
         Framebuffer framebuffer = null;
         int framebufferId = 0;
         int framebufferTexture = 0;
@@ -45,7 +41,7 @@ public final class OffscreenRenderer {
         long conversionNanos;
         RenderedImage image;
         try {
-            GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+            guard.prepareFramebuffer();
             framebuffer = new Framebuffer(renderWidth, renderHeight, true);
             framebufferId = framebuffer.framebufferObject;
             framebufferTexture = framebuffer.framebufferTexture;
@@ -89,8 +85,6 @@ public final class OffscreenRenderer {
             try {
                 if (framebuffer != null) framebuffer.deleteFramebuffer();
             } finally {
-                GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, previousRenderbuffer);
-                GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, previousUnpackBuffer);
                 guard.close();
             }
         }
