@@ -4,7 +4,7 @@ WikiShot 是一个面向 **Minecraft 1.7.10 / GT New Horizons** 的客户端离�
 
 所有画面均由 **Minecraft 与各模组自身的渲染器**直接绘制到离屏帧缓冲上，WikiShot 不重写任何模型或贴图——导出的图与游戏内看到的是同一套渲染代码。
 
-> 当前版本：**v1.1.0** ｜ 完整变更记录见 [`CHANGELOG.md`](CHANGELOG.md)
+> 当前版本：**v1.2.0** ｜ 完整变更记录见 [`CHANGELOG.md`](CHANGELOG.md)
 
 ---
 
