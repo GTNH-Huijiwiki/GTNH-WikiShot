@@ -84,8 +84,12 @@ final class AnimationBudget {
                 kept,
                 millis,
                 quality < 0.0F ? ImageFileWriter::losslessWebp : image -> ImageFileWriter.lossyWebp(image, quality));
-            // Thinning can leave only identical frames of a moving loop; a later step keeps different ones no better.
-            if (file == null) return null;
+            if (file == null) {
+                // Only the original, full sequence can establish that the picture is still. A different sampling
+                // interval may retain a change that a previous reduction dropped.
+                if (step == STEPS[0]) return null;
+                continue;
+            }
             if (file.length <= MAX_BYTES) {
                 return new Fitted(
                     file,

@@ -12,6 +12,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.Callable;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -28,6 +29,7 @@ import dev.wikishot.client.gui.contract.StructureCapture;
 import dev.wikishot.client.render.CameraState;
 import dev.wikishot.client.render.OffscreenRenderRequest;
 import dev.wikishot.client.render.OffscreenRenderer;
+import dev.wikishot.client.render.RenderCallback;
 import dev.wikishot.client.render.RenderClock;
 import dev.wikishot.client.render.RenderEnvironmentGate;
 import dev.wikishot.client.render.RenderedImage;
@@ -73,6 +75,7 @@ public final class ExportService {
         String key;
         try {
             key = cache.key(request, animations);
+            if (key == null) return export(module, request, null, batchCalibrator, channel, correlationId);
             ExportFiles restored = cache.restore(key, request, new Date());
             if (restored != null) {
                 WikiShot.LOG.info(
@@ -144,7 +147,8 @@ public final class ExportService {
             List<TextureAtlasSprite> sprites = animate ? RenderClock.allAnimatedSprites()
                 : Collections.<TextureAtlasSprite>emptyList();
             RenderClock.clearSpriteMarks(sprites);
-            OffscreenRenderer.Result rendered = frames.render(picture, session::render);
+            RenderCallback draw = session::render;
+            OffscreenRenderer.Result rendered = frames.render(picture, draw);
             List<TextureAtlasSprite> drawn = RenderClock.markedSprites(sprites);
             // Checked before a path is allocated: a frame that drew nothing must leave no file behind and must
             // not consume a name in a dump directory, or the next run's report would point at a useless PNG.
@@ -159,18 +163,17 @@ public final class ExportService {
                 } else {
                     ImageFileWriter.writeAndVerify(rendered.image.image, request.format, main.file);
                 }
-                File animation = animate
-                    ? writeAnimation(
-                        clock,
-                        frames,
-                        picture,
-                        session,
-                        rendered.image.image,
-                        drawn,
+                if (animate) {
+                    AnimationRecorder recorder = new AnimationRecorder(clock::show, clock::preferredLoopTicks, sprites);
+                    files = writeAnimation(
+                        stem,
                         main.file,
-                        request.subjectId)
-                    : null;
-                files = ExportFiles.written(stem, main.file, animation);
+                        request.subjectId,
+                        () -> recorder
+                            .record(rendered.image.image, drawn, () -> frames.render(picture, draw).image.image));
+                } else {
+                    files = ExportFiles.written(stem, main.file, null);
+                }
                 main.commit();
             }
             long elapsed = System.nanoTime() - started;
@@ -328,16 +331,14 @@ public final class ExportService {
     }
 
     /** Writes one loop next to a picture of a running machine, if anything in it moves. */
-    private static File writeAnimation(RenderClock clock, OffscreenRenderer.Frames frames,
-        OffscreenRenderRequest picture, RenderSubjectSession session, BufferedImage still,
-        List<TextureAtlasSprite> drawn, File output, String subjectId) {
+    static ExportFiles writeAnimation(String stem, File output, String subjectId,
+        Callable<AnimationRecorder.Recording> record) {
         long started = System.nanoTime();
         try {
-            AnimationRecorder.Recording recording = AnimationRecorder
-                .record(clock, still, drawn, () -> frames.render(picture, session::render).image.image);
-            if (recording == null) return null;
+            AnimationRecorder.Recording recording = record.call();
+            if (recording == null) return ExportFiles.written(stem, output, null);
             AnimationBudget.Fitted animation = AnimationBudget.fit(recording.frames, recording.frameMillis);
-            if (animation == null) return null;
+            if (animation == null) throw new IOException("Recorded motion has no encodable change in the sampled loop");
             File file = ExportPathResolver.writeCompanion(
                 output,
                 "",
@@ -351,11 +352,11 @@ public final class ExportService {
                 recording.summary,
                 animation.summary,
                 millis(System.nanoTime() - started));
-            return file;
+            return ExportFiles.written(stem, output, file);
         } catch (Exception | LinkageError | OutOfMemoryError failure) {
             // The static picture is already written and verified; an animation failure degrades to still-only.
             WikiShot.LOG.warn("Animation skipped for {}; keeping still picture", subjectId, failure);
-            return null;
+            return ExportFiles.stillAfterAnimationFailure(stem, output);
         }
     }
 

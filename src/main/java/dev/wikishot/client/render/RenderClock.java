@@ -4,9 +4,12 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableSet;
 import java.util.Random;
+import java.util.Set;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -219,37 +222,71 @@ public final class RenderClock implements AutoCloseable {
 
     /** How many ticks one loop of an animated texture takes. */
     public static int periodTicks(TextureAtlasSprite sprite) {
-        int total = 0;
-        for (int step = 0; step < steps(sprite); step++) total += duration(sprite, step);
-        return Math.max(1, total);
+        AnimationMetadataSection animation = metadata(sprite);
+        return (int) Math.min(Integer.MAX_VALUE, period(animation, steps(sprite, animation)));
     }
 
     /** The greatest common divisor of a texture's frame durations: it only changes on multiples of this. */
     public static int stepTicks(TextureAtlasSprite sprite) {
+        AnimationMetadataSection animation = metadata(sprite);
+        int count = steps(sprite, animation);
         int divisor = 0;
-        for (int step = 0; step < steps(sprite); step++) divisor = gcd(divisor, duration(sprite, step));
+        for (int step = 0; step < count; step++) divisor = gcd(divisor, duration(animation, step));
         return Math.max(1, divisor);
+    }
+
+    /**
+     * Collects the first tick of each different stored frame, even past a long initial hold. Across all sprites,
+     * keeps the earliest ticks that fit the remaining comparison budget. Returns false if any tick was omitted.
+     */
+    public static boolean addFrameChangeTicks(TextureAtlasSprite sprite, NavigableSet<Integer> ticks, int limit) {
+        AnimationMetadataSection animation = metadata(sprite);
+        int count = steps(sprite, animation);
+        if (count < 2) return true;
+        Set<Integer> seen = new HashSet<>();
+        seen.add(frameIndex(animation, 0));
+        boolean complete = true;
+        long tick = 0;
+        for (int step = 1; step < count; step++) {
+            tick += duration(animation, step - 1);
+            if (!seen.add(frameIndex(animation, step))) continue;
+            if (tick > Integer.MAX_VALUE || limit == 0 || ticks.size() == limit && tick > ticks.last()) return false;
+            if (ticks.add((int) tick) && ticks.size() > limit) {
+                ticks.pollLast();
+                complete = false;
+            }
+        }
+        return complete;
     }
 
     /** The stored image an animated texture shows at a tick. */
     public static int frameAt(TextureAtlasSprite sprite, int atTick) {
-        int remaining = Math.floorMod(atTick, periodTicks(sprite));
         AnimationMetadataSection animation = metadata(sprite);
-        for (int step = 0; step < steps(sprite); step++) {
-            remaining -= duration(sprite, step);
-            if (remaining >= 0) continue;
-            return animation.getFrameCount() == 0 ? step : animation.getFrameIndex(step);
+        int count = steps(sprite, animation);
+        long remaining = Math.floorMod((long) atTick, period(animation, count));
+        for (int step = 0; step < count; step++) {
+            remaining -= duration(animation, step);
+            if (remaining < 0) return frameIndex(animation, step);
         }
         return 0;
     }
 
-    private static int steps(TextureAtlasSprite sprite) {
-        int listed = metadata(sprite).getFrameCount();
+    private static long period(AnimationMetadataSection animation, int count) {
+        long total = 0;
+        for (int step = 0; step < count; step++) total += duration(animation, step);
+        return Math.max(1L, total);
+    }
+
+    private static int steps(TextureAtlasSprite sprite, AnimationMetadataSection animation) {
+        int listed = animation.getFrameCount();
         return listed == 0 ? sprite.getFrameCount() : listed;
     }
 
-    private static int duration(TextureAtlasSprite sprite, int step) {
-        AnimationMetadataSection animation = metadata(sprite);
+    private static int frameIndex(AnimationMetadataSection animation, int step) {
+        return animation.getFrameCount() == 0 ? step : animation.getFrameIndex(step);
+    }
+
+    private static int duration(AnimationMetadataSection animation, int step) {
         return Math
             .max(1, animation.getFrameCount() == 0 ? animation.getFrameTime() : animation.getFrameTimeSingle(step));
     }

@@ -8,20 +8,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 import java.util.TreeMap;
 
-import net.minecraft.client.Minecraft;
-
+import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.io.IOUtils;
 
-import cpw.mods.fml.common.Loader;
-import cpw.mods.fml.common.ModContainer;
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
 import dev.wikishot.client.gui.contract.ExportFormat;
@@ -48,15 +42,17 @@ final class RenderCache {
 
     private final File minecraftDirectory;
     private final File root;
-    private String environment;
 
     RenderCache(File minecraftDirectory) {
         this.minecraftDirectory = minecraftDirectory;
         this.root = new File(minecraftDirectory, "wikishot/cache");
     }
 
+    /** A missing resource snapshot makes this request ineligible for reuse. */
     String key(ExportRequest request, boolean animations) {
-        StringBuilder text = new StringBuilder(environment()).append('\n')
+        String environment = RenderEnvironment.current();
+        if (environment == null) return null;
+        StringBuilder text = new StringBuilder(environment).append('\n')
             .append(request.moduleId)
             .append('\n')
             .append(request.subjectId)
@@ -79,9 +75,7 @@ final class RenderCache {
             text.append(value)
                 .append(',');
         }
-        return sha1(
-            text.toString()
-                .getBytes(StandardCharsets.UTF_8));
+        return DigestUtils.sha1Hex(text.toString());
     }
 
     /**
@@ -131,6 +125,7 @@ final class RenderCache {
 
     /** Keeps an export's files. A failure only costs the next run a render, so it is logged and dropped. */
     void store(String key, ExportFiles exported) {
+        if (!exported.complete) return;
         try {
             String base = ExportPathResolver.stem(exported.main);
             List<File> files = new ArrayList<>(exported.companions);
@@ -185,47 +180,5 @@ final class RenderCache {
 
     private File directory(String key) {
         return new File(new File(root, key.substring(0, 2)), key);
-    }
-
-    private String environment() {
-        if (environment != null) return environment;
-        Map<String, String> mods = new TreeMap<>();
-        for (ModContainer mod : Loader.instance()
-            .getActiveModList()) {
-            File source = mod.getSource();
-            String jar = source != null && source.isFile() ? source.getName() + ':' + source.length() : "";
-            String id = mod.getModId()
-                .toLowerCase(java.util.Locale.ROOT);
-            if (source != null && source.isFile() && (id.equals(WikiShot.MODID) || id.equals("lightning"))) {
-                try (InputStream stream = Files.newInputStream(source.toPath())) {
-                    jar = sha1(IOUtils.toByteArray(stream));
-                } catch (IOException unreadable) {
-                    throw new IllegalStateException("Cannot read " + source, unreadable);
-                }
-            }
-            mods.put(id, mod.getVersion() + ' ' + jar);
-        }
-        Minecraft minecraft = Minecraft.getMinecraft();
-        environment = mods + "\n"
-            + minecraft.gameSettings.resourcePacks
-            + "\n"
-            + minecraft.getLanguageManager()
-                .getCurrentLanguage()
-                .getLanguageCode();
-        return environment;
-    }
-
-    private static String sha1(byte[] data) {
-        try {
-            StringBuilder hex = new StringBuilder();
-            for (byte value : MessageDigest.getInstance("SHA-1")
-                .digest(data)) {
-                hex.append(Character.forDigit((value >> 4) & 15, 16))
-                    .append(Character.forDigit(value & 15, 16));
-            }
-            return hex.toString();
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException(impossible);
-        }
     }
 }
