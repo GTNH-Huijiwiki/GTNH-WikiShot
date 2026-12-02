@@ -335,18 +335,27 @@ final class GuiParameterPanel {
                 return true;
             }
         }
-        boolean handled = azimuthField.textboxKeyTyped(character, keyCode);
-        handled |= elevationField.textboxKeyTyped(character, keyCode);
-        handled |= scaleField.textboxKeyTyped(character, keyCode);
-        handled |= presetNameField.textboxKeyTyped(character, keyCode);
-        handled |= widthField.textboxKeyTyped(character, keyCode);
-        handled |= heightField.textboxKeyTyped(character, keyCode);
-        handled |= colorField.textboxKeyTyped(character, keyCode);
-        if (handled) {
-            applyCameraInput();
-            applySizeInput();
+        boolean cameraEdited = azimuthField.textboxKeyTyped(character, keyCode)
+            || elevationField.textboxKeyTyped(character, keyCode)
+            || scaleField.textboxKeyTyped(character, keyCode);
+        boolean sizeEdited = widthField.textboxKeyTyped(character, keyCode)
+            || heightField.textboxKeyTyped(character, keyCode);
+        if (cameraEdited || sizeEdited) {
+            try {
+                CameraInteractionState nextCamera = cameraEdited ? cameraForExport() : camera;
+                OutputSettings nextOutput = sizeEdited ? outputForExport() : output;
+                if (nextCamera != camera || nextOutput != output) {
+                    camera = nextCamera;
+                    output = nextOutput;
+                    changedWithoutFieldSync();
+                }
+                status = "";
+            } catch (IllegalArgumentException invalidDraft) {
+                status = invalidDraft.getMessage();
+            }
+            return true;
         }
-        return handled;
+        return presetNameField.textboxKeyTyped(character, keyCode) || colorField.textboxKeyTyped(character, keyCode);
     }
 
     /** Applies the control and returns the selected format when the user clicks an export button. */
@@ -583,7 +592,7 @@ final class GuiParameterPanel {
     void rotate(int deltaX, int deltaY) {
         setCamera(
             copyCamera(
-                normalize(camera.azimuth + deltaX * 0.55F),
+                GuiExportInputs.normalize(camera.azimuth + deltaX * 0.55F),
                 clamp(camera.elevation - deltaY * 0.45F, -85.0F, 85.0F),
                 camera.orthographicScale,
                 camera.targetOffsetX,
@@ -719,47 +728,12 @@ final class GuiParameterPanel {
         return field;
     }
 
-    private void applyCameraInput() {
-        try {
-            float azimuth = Float.parseFloat(azimuthField.getText());
-            float elevation = Float.parseFloat(elevationField.getText());
-            double scale = Double.parseDouble(scaleField.getText());
-            if (elevation > -89.0F && elevation < 89.0F && scale >= 0.05D && scale <= 20.0D) {
-                CameraInteractionState parsed = copyCamera(
-                    normalize(azimuth),
-                    elevation,
-                    scale,
-                    camera.targetOffsetX,
-                    camera.targetOffsetY,
-                    camera.targetOffsetZ,
-                    camera.screenOffsetX,
-                    camera.screenOffsetY);
-                if (!sameCamera(camera, parsed)) {
-                    camera = parsed;
-                    changedWithoutFieldSync();
-                }
-            }
-        } catch (NumberFormatException ignored) {}
+    CameraInteractionState cameraForExport() {
+        return GuiExportInputs.camera(camera, azimuthField.getText(), elevationField.getText(), scaleField.getText());
     }
 
-    /**
-     * Applies the width and height fields.
-     *
-     * <p>
-     * This used to share one try block with the colour field, which silently tied the size to the colour being valid.
-     * The two are independent now, and the colour only changes on Enter.
-     * </p>
-     */
-    private void applySizeInput() {
-        try {
-            int width = Integer.parseInt(widthField.getText());
-            int height = Integer.parseInt(heightField.getText());
-            OutputSettings parsed = new OutputSettings(width, height, output.background, output.fastStructureWebp);
-            if (!sameOutput(output, parsed)) {
-                output = parsed;
-                changedWithoutFieldSync();
-            }
-        } catch (IllegalArgumentException ignored) {}
+    OutputSettings outputForExport() {
+        return GuiExportInputs.output(output, widthField.getText(), heightField.getText());
     }
 
     private void autoFit() {
@@ -796,7 +770,8 @@ final class GuiParameterPanel {
     private void savePreset() {
         if (module == null) return;
         try {
-            CameraPreset saved = presetStore.create(module.descriptor().id, presetNameField.getText(), camera);
+            CameraPreset saved = presetStore
+                .create(module.descriptor().id, presetNameField.getText(), cameraForExport());
             reloadPresets(saved.id);
             presetNameField.setText(saved.name);
             status = I18n.format("gui.wikishot.preset_saved", saved.name);
@@ -810,7 +785,7 @@ final class GuiParameterPanel {
         CameraPreset selected = presetDropdown.selected();
         if (selected == null || !selected.isEditable()) return;
         try {
-            CameraPreset updated = presetStore.update(selected, presetNameField.getText(), camera);
+            CameraPreset updated = presetStore.update(selected, presetNameField.getText(), cameraForExport());
             reloadPresets(updated.id);
             presetNameField.setText(updated.name);
             status = I18n.format("gui.wikishot.preset_updated", updated.name);
@@ -855,7 +830,10 @@ final class GuiParameterPanel {
     }
 
     private void setCamera(CameraInteractionState value) {
-        if (sameCamera(camera, value)) return;
+        if (sameCamera(camera, value)) {
+            syncCameraFields();
+            return;
+        }
         camera = value;
         syncCameraFields();
         changedWithoutFieldSync();
@@ -928,20 +906,9 @@ final class GuiParameterPanel {
     }
 
     private void syncCameraFields() {
-        azimuthField.setText(decimal(camera.azimuth));
-        elevationField.setText(decimal(camera.elevation));
-        scaleField.setText(String.format(Locale.ROOT, "%.2f", camera.orthographicScale));
-    }
-
-    private static String decimal(float value) {
-        return value == (int) value ? Integer.toString((int) value) : String.format(Locale.ROOT, "%.1f", value);
-    }
-
-    private static float normalize(float value) {
-        float normalized = value % 360.0F;
-        if (normalized > 180.0F) normalized -= 360.0F;
-        if (normalized <= -180.0F) normalized += 360.0F;
-        return normalized;
+        azimuthField.setText(GuiExportInputs.angleText(camera.azimuth));
+        elevationField.setText(GuiExportInputs.elevationText(camera.elevation));
+        scaleField.setText(GuiExportInputs.scaleText(camera.orthographicScale));
     }
 
     private static float clamp(float value, float minimum, float maximum) {

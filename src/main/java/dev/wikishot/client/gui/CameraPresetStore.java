@@ -2,24 +2,15 @@ package dev.wikishot.client.gui;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
@@ -30,13 +21,14 @@ import dev.wikishot.client.render.CameraState;
 /** UTF-8, schema-versioned user camera preset storage with best-effort recovery from bad entries. */
 final class CameraPresetStore {
 
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting()
-        .create();
-    private final File file;
+    private final GuiConfigFile file;
     private final List<CameraPreset> presets = new ArrayList<>();
 
     CameraPresetStore(File minecraftDirectory) {
-        file = new File(new File(minecraftDirectory, "config/wikishot"), "camera-presets.json");
+        file = new GuiConfigFile(
+            minecraftDirectory,
+            "camera-presets.json",
+            CameraPresetDocument.CURRENT_SCHEMA_VERSION);
         load();
     }
 
@@ -102,60 +94,38 @@ final class CameraPresetStore {
     }
 
     private void load() {
-        presets.clear();
-        if (!file.isFile()) return;
-        Set<String> ids = new HashSet<>();
-        try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
-            JsonObject root = new JsonParser().parse(reader)
-                .getAsJsonObject();
-            int schema = root.get("schemaVersion")
-                .getAsInt();
-            if (schema <= 0 || schema > CameraPresetDocument.CURRENT_SCHEMA_VERSION) {
-                throw new IOException("Unsupported camera preset schema: " + schema);
-            }
-            JsonArray entries = root.getAsJsonArray("presets");
-            if (entries == null) return;
-            int entryIndex = 0;
-            for (JsonElement element : entries) {
-                try {
-                    CameraPreset preset = parsePreset(element.getAsJsonObject());
-                    if (!ids.add(preset.id)) throw new IllegalArgumentException("Duplicate preset id " + preset.id);
-                    presets.add(preset);
-                } catch (RuntimeException badEntry) {
-                    WikiShot.LOG.warn("Skipping invalid camera preset entry {} in {}", entryIndex, file, badEntry);
-                }
-                entryIndex++;
-            }
-            WikiShot.LOG.info("Loaded {} user camera preset(s) from {}", presets.size(), file.getAbsolutePath());
-        } catch (Exception failure) {
-            WikiShot.LOG.error("Failed to load camera presets from {}; using built-ins only", file, failure);
+        JsonObject root = file.read();
+        if (root == null) return;
+        JsonElement entries = root.get("presets");
+        if (entries == null || !entries.isJsonArray()) {
+            file.preserveOriginal();
+            WikiShot.LOG.warn("Missing or invalid preset list in {}", file.path);
+            return;
         }
+        Set<String> ids = new HashSet<>();
+        int entryIndex = 0;
+        for (JsonElement element : entries.getAsJsonArray()) {
+            try {
+                CameraPreset preset = parsePreset(element.getAsJsonObject());
+                if (!ids.add(preset.id)) throw new IllegalArgumentException("Duplicate preset id " + preset.id);
+                presets.add(preset);
+            } catch (RuntimeException badEntry) {
+                file.preserveOriginal();
+                WikiShot.LOG.warn("Skipping invalid camera preset entry {} in {}", entryIndex, file.path, badEntry);
+            }
+            entryIndex++;
+        }
+        WikiShot.LOG.info("Loaded {} user camera preset(s) from {}", presets.size(), file.path);
     }
 
     private void save() throws IOException {
-        File parent = file.getParentFile();
-        if (!parent.isDirectory() && !parent.mkdirs()) {
-            throw new IOException("Cannot create preset directory: " + parent.getAbsolutePath());
-        }
-        File temporary = new File(parent, file.getName() + ".tmp");
         JsonObject root = new JsonObject();
         root.addProperty("schemaVersion", CameraPresetDocument.CURRENT_SCHEMA_VERSION);
         JsonArray entries = new JsonArray();
         for (CameraPreset preset : presets) entries.add(toJson(preset));
         root.add("presets", entries);
-        try (Writer writer = Files.newBufferedWriter(temporary.toPath(), StandardCharsets.UTF_8)) {
-            GSON.toJson(root, writer);
-        }
-        try {
-            Files.move(
-                temporary.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException unsupported) {
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
-        WikiShot.LOG.info("Saved {} user camera preset(s) to {}", presets.size(), file.getAbsolutePath());
+        file.write(root);
+        WikiShot.LOG.info("Saved {} user camera preset(s) to {}", presets.size(), file.path);
     }
 
     private void requireUniqueName(String moduleId, String name, String excludedId) {

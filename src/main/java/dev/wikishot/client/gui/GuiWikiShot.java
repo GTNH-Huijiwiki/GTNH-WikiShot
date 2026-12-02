@@ -17,6 +17,7 @@ import net.minecraft.client.resources.I18n;
 
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.export.BatchDumpService;
@@ -88,6 +89,8 @@ public final class GuiWikiShot extends GuiScreen {
     private int lastCameraMouseX;
     private int lastCameraMouseY;
     private boolean debugOpen;
+    private GuiViewport viewport;
+    private boolean fittedViewport;
 
     public GuiWikiShot(RenderModuleRegistry registry) {
         if (registry == null) throw new IllegalArgumentException("Module registry is required");
@@ -102,6 +105,13 @@ public final class GuiWikiShot extends GuiScreen {
         parameterPanel.setImageFormat(ExportFormat.imageFormat(preferences.imageFormat()));
         if (preferences.fastStructureWebp() != null)
             parameterPanel.setFastStructureWebp(preferences.fastStructureWebp());
+    }
+
+    @Override
+    public void setWorldAndResolution(Minecraft minecraft, int guiWidth, int guiHeight) {
+        viewport = GuiViewport.fit(guiWidth, guiHeight, minecraft.displayWidth, minecraft.displayHeight);
+        fittedViewport = viewport.width != guiWidth || viewport.height != guiHeight;
+        super.setWorldAndResolution(minecraft, viewport.width, viewport.height);
     }
 
     @Override
@@ -214,6 +224,28 @@ public final class GuiWikiShot extends GuiScreen {
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        if (!fittedViewport) {
+            drawContents(mouseX, mouseY, partialTicks);
+            return;
+        }
+        // Minecraft passes the hover point in global GUI units. Clicks, drags and the wheel use this screen's size.
+        int x = viewport.mouseX(Mouse.getX(), mc.displayWidth);
+        int y = viewport.mouseY(Mouse.getY(), mc.displayHeight);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        try {
+            GL11.glLoadIdentity();
+            GL11.glOrtho(0, width, height, 0, 1000, 3000);
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            drawContents(x, y, partialTicks);
+        } finally {
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        }
+    }
+
+    private void drawContents(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
         drawRect(panelLeft, panelTop, panelRight, panelBottom, 0xE0101010);
         drawRect(panelLeft, panelTop, panelRight, panelTop + HEADER_HEIGHT, 0xFF242424);
@@ -433,8 +465,8 @@ public final class GuiWikiShot extends GuiScreen {
         super.handleMouseInput();
         int wheel = Mouse.getEventDWheel();
         if (wheel == 0) return;
-        int mouseX = Mouse.getEventX() * width / mc.displayWidth;
-        int mouseY = height - Mouse.getEventY() * height / mc.displayHeight - 1;
+        int mouseX = viewport.mouseX(Mouse.getEventX(), mc.displayWidth);
+        int mouseY = viewport.mouseY(Mouse.getEventY(), mc.displayHeight);
         if (batchPanel.contains(mouseX, mouseY)) {
             batchPanel.scroll(mouseX, mouseY, wheel);
             return;
@@ -588,8 +620,8 @@ public final class GuiWikiShot extends GuiScreen {
             ExportRequest request = new ExportRequest(
                 module.descriptor().id,
                 subject.id,
-                parameterPanel.camera(),
-                parameterPanel.output(),
+                parameterPanel.cameraForExport(),
+                parameterPanel.outputForExport(),
                 snapshot.values(),
                 format);
             List<ExportRequest> variants = request.variants(module);
@@ -640,8 +672,8 @@ public final class GuiWikiShot extends GuiScreen {
             BatchDumpService.Result result = BatchDumpService.enqueue(
                 module,
                 subjectBrowser.filteredSnapshot(),
-                parameterPanel.camera(),
-                parameterPanel.output(),
+                parameterPanel.cameraForExport(),
+                parameterPanel.outputForExport(),
                 parameterPanel.imageFormat(),
                 BatchExportJob.Source.GUI);
             batchPanel.showStatus(
