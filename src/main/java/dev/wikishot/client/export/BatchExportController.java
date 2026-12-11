@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.function.Function;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.ChatComponentText;
@@ -13,19 +14,20 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.ExportRequest;
 import dev.wikishot.client.gui.contract.RenderModule;
-import dev.wikishot.client.gui.contract.RenderModuleRegistry;
-import dev.wikishot.client.gui.contract.RenderSubjectDescriptor;
 import dev.wikishot.client.module.WikiShotModules;
 
-/** Process-wide, non-persistent queue. Exactly one job is executed per render tick. */
+/** Process-wide queue owned by the client thread. Exactly one job is executed per render tick. */
 public final class BatchExportController {
 
-    public static final BatchExportController INSTANCE = new BatchExportController();
+    public static final BatchExportController INSTANCE = new BatchExportController(
+        id -> WikiShotModules.registry()
+            .find(id));
     /** Room for a picture of every registered GregTech multiblock in both of its hatch builds, and its scene. */
     public static final int MAX_JOBS = 2048;
 
     private final List<BatchExportJob> jobs = new ArrayList<>();
-    private final ExportService exportService = new ExportService(Minecraft.getMinecraft());
+    private final Function<String, RenderModule> findModule;
+    private ExportService exportService;
     private long nextJobId = 1L;
     private long batchSequence;
     private boolean running;
@@ -33,42 +35,54 @@ public final class BatchExportController {
     private Date activeBatchStartedAt;
     private List<BatchExportJob> activeBatchJobs = new ArrayList<>();
 
-    private BatchExportController() {}
+    BatchExportController(Function<String, RenderModule> findModule) {
+        this.findModule = findModule;
+    }
+
+    private ExportService exportService() {
+        if (exportService == null) exportService = new ExportService(Minecraft.getMinecraft());
+        return exportService;
+    }
 
     /** See {@link ExportService#configure}; applies to the jobs the queue runs from now on. */
     public void configureExports(boolean animations, boolean reuse) {
-        exportService.configure(animations, reuse);
+        exportService().configure(animations, reuse);
     }
 
     public BatchExportJob enqueue(ExportRequest request, String displayName, BatchExportJob.Source source) {
-        return enqueue(request, displayName, source, null);
+        return enqueueAll(Collections.singletonList(new BatchExportJob.Entry(request, displayName)), source).get(0);
     }
 
-    BatchExportJob enqueueDump(ExportRequest request, RenderSubjectDescriptor subject, BatchExportJob.Source source) {
-        if (subject == null || !subject.id.equals(request.subjectId)) {
-            throw new IllegalArgumentException("Dump subject metadata does not match the export request");
+    /** Assigns IDs and appends a whole user action after every entry and the total capacity have been checked. */
+    public List<BatchExportJob> enqueueAll(List<BatchExportJob.Entry> entries, BatchExportJob.Source source) {
+        if (entries == null || source == null)
+            throw new IllegalArgumentException("Batch entries and source are required");
+        int remaining = MAX_JOBS - jobs.size();
+        if (entries.size() > remaining) {
+            throw new IllegalStateException(
+                "Batch needs " + entries.size() + " free queue slots, but only " + remaining + " remain");
         }
-        return enqueue(request, subject.displayName(), source, subject);
-    }
-
-    private BatchExportJob enqueue(ExportRequest request, String displayName, BatchExportJob.Source source,
-        RenderSubjectDescriptor dumpSubject) {
-        if (request == null || source == null)
-            throw new IllegalArgumentException("Batch request and source are required");
-        if (jobs.size() >= MAX_JOBS) throw new IllegalStateException("Batch queue is limited to " + MAX_JOBS + " jobs");
-        BatchExportJob job = new BatchExportJob(nextJobId++, request, displayName, source, dumpSubject);
-        jobs.add(job);
-        if (running) activeBatchJobs.add(job);
-        WikiShot.LOG.info(
-            "Batch job queued: job={}, source={}, module={}, subject={}, size={}x{}, queueSize={}",
-            job.id,
-            source,
-            request.moduleId,
-            request.subjectId,
-            request.output.width,
-            request.output.height,
-            jobs.size());
-        return job;
+        List<BatchExportJob> accepted = new ArrayList<>(entries.size());
+        for (BatchExportJob.Entry entry : entries) {
+            if (entry == null) throw new IllegalArgumentException("Batch entry is required");
+            RenderModule module = findModule.apply(entry.request.moduleId);
+            accepted.add(new BatchExportJob(nextJobId + accepted.size(), entry, source, module));
+        }
+        jobs.addAll(accepted);
+        if (running) activeBatchJobs.addAll(accepted);
+        nextJobId += accepted.size();
+        for (BatchExportJob job : accepted) {
+            WikiShot.LOG.info(
+                "Batch job queued: job={}, source={}, module={}, subject={}, size={}x{}, queueSize={}",
+                job.id,
+                source,
+                job.request.moduleId,
+                job.request.subjectId,
+                job.request.output.width,
+                job.request.output.height,
+                jobs.size());
+        }
+        return accepted;
     }
 
     public List<BatchExportJob> snapshot() {
@@ -118,7 +132,7 @@ public final class BatchExportController {
     public boolean clearAll() {
         if (running) return false;
         jobs.clear();
-        exportService.clearCalibrationCache();
+        if (exportService != null) exportService.clearCalibrationCache();
         return true;
     }
 
@@ -185,13 +199,13 @@ public final class BatchExportController {
             return;
         }
         job.running();
-        RenderModuleRegistry registry = WikiShotModules.registry();
-        RenderModule module = registry.find(job.request.moduleId);
+        RenderModule module = findModule.apply(job.request.moduleId);
         ExportResult result;
         if (module == null) {
             result = ExportResult.failure("Module is not available: " + job.request.moduleId, 0L);
         } else {
-            result = exportService.export(module, job.request, "batch-export", activeBatchId + "-job-" + job.id);
+            result = exportService()
+                .export(module, job.renderRequest(), "batch-export", activeBatchId + "-job-" + job.id);
         }
         job.complete(result);
         // The dump index lists pictures; a structure scene is not one of its rows.

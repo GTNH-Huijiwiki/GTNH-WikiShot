@@ -4,6 +4,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.settings.KeyBinding;
+import net.minecraftforge.client.event.TextureStitchEvent;
 
 import org.lwjgl.input.Keyboard;
 
@@ -20,6 +21,16 @@ public final class WikiShotGuiController {
         Keyboard.KEY_NONE,
         "key.categories.wikishot");
     private final AtomicBoolean queuedOpen = new AtomicBoolean();
+    private long atlasRevision;
+
+    @SubscribeEvent
+    public void onTextureStitch(TextureStitchEvent.Post event) {
+        atlasRevision++;
+    }
+
+    long atlasRevision() {
+        return atlasRevision;
+    }
 
     private WikiShotGuiController() {}
 

@@ -2,12 +2,6 @@ package dev.wikishot.client.gui;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -17,12 +11,9 @@ import java.util.UUID;
 
 import net.minecraft.client.resources.I18n;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.BackgroundColorPreset;
@@ -54,16 +45,13 @@ final class BackgroundColorStore {
      */
     private static final long WARNING_INTERVAL_MILLIS = 5000L;
 
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting()
-        .create();
-
-    private final File file;
+    private final GuiConfigFile file;
     private final List<BackgroundColorPreset> colors = new ArrayList<>();
     private long lastWarningMillis;
     private int suppressedWarnings;
 
     BackgroundColorStore(File minecraftDirectory) {
-        file = new File(new File(minecraftDirectory, "config/wikishot"), "background-colors.json");
+        file = new GuiConfigFile(minecraftDirectory, "background-colors.json", SCHEMA_VERSION);
         load();
     }
 
@@ -95,6 +83,7 @@ final class BackgroundColorStore {
     BackgroundColorPreset create(int red, int green, int blue) throws IOException {
         BackgroundColorPreset existing = findByRgb(red, green, blue);
         if (existing != null) return existing;
+        file.requireWritable();
         if (isFull()) {
             throw new IllegalStateException("Custom background colour limit reached: " + MAX_CUSTOM_COLORS);
         }
@@ -147,79 +136,51 @@ final class BackgroundColorStore {
     }
 
     private void load() {
-        colors.clear();
-        if (!file.isFile()) return;
+        JsonObject root = file.read();
+        if (root == null) return;
+        JsonElement entries = root.get("colors");
+        if (entries == null || !entries.isJsonArray()) {
+            file.preserveOriginal();
+            WikiShot.LOG.warn("Missing or invalid custom background colour list in {}", file.path);
+            return;
+        }
         Set<String> ids = new HashSet<>();
         int skipped = 0;
-        try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
-            JsonObject root = new JsonParser().parse(reader)
-                .getAsJsonObject();
-            int schema = root.get("schemaVersion")
-                .getAsInt();
-            if (schema <= 0 || schema > SCHEMA_VERSION) {
-                throw new IOException("Unsupported background colour schema: " + schema);
-            }
-            JsonArray entries = root.getAsJsonArray("colors");
-            if (entries == null) return;
-            int entryIndex = 0;
-            for (JsonElement element : entries) {
-                try {
-                    BackgroundColorPreset color = parseColor(element.getAsJsonObject());
-                    if (!ids.add(color.id)) throw new IllegalArgumentException("Duplicate colour id " + color.id);
-                    if (findByRgb(color.red, color.green, color.blue) != null) {
-                        throw new IllegalArgumentException("Duplicate colour " + color.hex());
-                    }
-                    if (isFull()) {
-                        throw new IllegalStateException("Over the limit of " + MAX_CUSTOM_COLORS);
-                    }
-                    colors.add(color);
-                } catch (RuntimeException badEntry) {
-                    skipped++;
-                    warnRateLimited(
-                        "Skipping invalid custom background colour entry {} in {}",
-                        entryIndex,
-                        file,
-                        badEntry);
+        int entryIndex = 0;
+        for (JsonElement element : entries.getAsJsonArray()) {
+            try {
+                BackgroundColorPreset color = parseColor(element.getAsJsonObject());
+                if (findByRgb(color.red, color.green, color.blue) != null) {
+                    throw new IllegalArgumentException("Duplicate colour " + color.hex());
                 }
-                entryIndex++;
+                if (isFull()) throw new IllegalStateException("Over the limit of " + MAX_CUSTOM_COLORS);
+                if (!ids.add(color.id)) throw new IllegalArgumentException("Duplicate colour id " + color.id);
+                colors.add(color);
+            } catch (RuntimeException badEntry) {
+                skipped++;
+                file.preserveOriginal();
+                warnRateLimited(
+                    "Skipping invalid custom background colour entry {} in {}",
+                    entryIndex,
+                    file.path,
+                    badEntry);
             }
-            WikiShot.LOG.info("Loaded {} custom background colour(s) from {}", colors.size(), file.getAbsolutePath());
-        } catch (Exception failure) {
-            WikiShot.LOG.error(
-                "Failed to read custom background colours from {}; continuing with {} recovered entry/entries",
-                file,
-                colors.size(),
-                failure);
+            entryIndex++;
         }
+        WikiShot.LOG.info("Loaded {} custom background colour(s) from {}", colors.size(), file.path);
         if (skipped > 0) {
-            WikiShot.LOG.warn("Skipped {} invalid custom background colour entry/entries in {}", skipped, file);
+            WikiShot.LOG.warn("Skipped {} invalid custom background colour entry/entries in {}", skipped, file.path);
         }
     }
 
     private void save() throws IOException {
-        File parent = file.getParentFile();
-        if (!parent.isDirectory() && !parent.mkdirs()) {
-            throw new IOException("Cannot create background colour directory: " + parent.getAbsolutePath());
-        }
-        File temporary = new File(parent, file.getName() + ".tmp");
         JsonObject root = new JsonObject();
         root.addProperty("schemaVersion", SCHEMA_VERSION);
         JsonArray entries = new JsonArray();
         for (BackgroundColorPreset color : colors) entries.add(toJson(color));
         root.add("colors", entries);
-        try (Writer writer = Files.newBufferedWriter(temporary.toPath(), StandardCharsets.UTF_8)) {
-            GSON.toJson(root, writer);
-        }
-        try {
-            Files.move(
-                temporary.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException unsupported) {
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
-        WikiShot.LOG.info("Saved {} custom background colour(s) to {}", colors.size(), file.getAbsolutePath());
+        file.write(root);
+        WikiShot.LOG.info("Saved {} custom background colour(s) to {}", colors.size(), file.path);
     }
 
     private void warnRateLimited(String format, Object... arguments) {
@@ -240,12 +201,15 @@ final class BackgroundColorStore {
                 .getAsString(),
             json.get("name")
                 .getAsString(),
-            json.get("red")
-                .getAsInt(),
-            json.get("green")
-                .getAsInt(),
-            json.get("blue")
-                .getAsInt());
+            channel(json, "red"),
+            channel(json, "green"),
+            channel(json, "blue"));
+    }
+
+    private static int channel(JsonObject json, String name) {
+        return json.get(name)
+            .getAsBigDecimal()
+            .intValueExact();
     }
 
     private static JsonObject toJson(BackgroundColorPreset color) {

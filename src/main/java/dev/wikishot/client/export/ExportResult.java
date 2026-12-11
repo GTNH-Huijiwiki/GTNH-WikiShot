@@ -8,29 +8,30 @@ public final class ExportResult {
     public final File output;
     public final String message;
     public final long elapsedNanos;
+    final ExportFiles files;
 
-    private ExportResult(boolean success, File output, String message, long elapsedNanos) {
-        this.success = success;
-        this.output = output;
+    private ExportResult(ExportFiles files, String message, long elapsedNanos) {
+        this.files = files;
+        this.success = files != null;
+        this.output = files == null ? null : files.main;
         this.message = message;
         this.elapsedNanos = elapsedNanos;
     }
 
-    static ExportResult success(File output, long elapsedNanos) {
-        String kind = output.getName()
+    static ExportResult pictureSuccess(ExportFiles files, long elapsedNanos) {
+        String kind = files.main.getName()
             .endsWith(".webp") ? "WebP: " : "PNG: ";
-        return new ExportResult(true, output, kind + output.getAbsolutePath(), elapsedNanos);
+        return new ExportResult(files, kind + files.main.getAbsolutePath(), elapsedNanos);
     }
 
-    static ExportResult structureSuccess(File output, String summary, long elapsedNanos) {
+    static ExportResult structureSuccess(ExportFiles files, String summary, long elapsedNanos) {
         return new ExportResult(
-            true,
-            output,
-            "Lightning scene (" + summary + "): " + output.getAbsolutePath(),
+            files,
+            "Lightning scene (" + summary + "): " + files.main.getAbsolutePath(),
             elapsedNanos);
     }
 
     public static ExportResult failure(String message, long elapsedNanos) {
-        return new ExportResult(false, null, "Export failed: " + message, elapsedNanos);
+        return new ExportResult(null, "Export failed: " + message, elapsedNanos);
     }
 }

@@ -13,6 +13,8 @@ import java.util.Map;
 
 import com.google.gson.Gson;
 
+import dev.wikishot.client.gui.contract.OutputSettings;
+
 /**
  * The job file of an unattended export run, as written by the user:
  *
@@ -63,6 +65,7 @@ public final class AutorunJob {
         private Float elevation;
         private Double scale;
         private Integer size;
+        private Boolean fastStructureWebp;
         private String suffix;
         private Map<String, String> parameters;
 
@@ -98,6 +101,10 @@ public final class AutorunJob {
             return size == null ? 1024 : size.intValue();
         }
 
+        public boolean fastStructureWebp() {
+            return fastStructureWebp == null ? OutputSettings.DEFAULT_FAST_STRUCTURE_WEBP : fastStructureWebp;
+        }
+
         /** Appended to the exported file names, so two views of one subject stay distinguishable. */
         public String suffix() {
             return suffix == null ? "" : suffix;
@@ -108,15 +115,23 @@ public final class AutorunJob {
         try (Reader reader = new InputStreamReader(Files.newInputStream(file.toPath()), StandardCharsets.UTF_8)) {
             AutorunJob job = new Gson().fromJson(reader, AutorunJob.class);
             if (job == null) throw new IOException("Autorun job file is empty: " + file);
+            job.world();
             return job;
-        } catch (com.google.gson.JsonParseException malformed) {
-            throw new IOException("Autorun job file is not valid JSON: " + file, malformed);
+        } catch (com.google.gson.JsonParseException | IllegalArgumentException malformed) {
+            throw new IOException("Autorun job file is not valid: " + file, malformed);
         }
     }
 
     public String world() {
-        return world == null || world.trim()
+        String name = world == null || world.trim()
             .isEmpty() ? DEFAULT_WORLD : world.trim();
+        if (name.length() > 64 || name.contains("..")
+            || name.indexOf('/') >= 0
+            || name.indexOf('\\') >= 0
+            || name.indexOf(':') >= 0) {
+            throw new IllegalArgumentException("Autorun world name must be a simple folder name: " + name);
+        }
+        return name;
     }
 
     public boolean quit() {

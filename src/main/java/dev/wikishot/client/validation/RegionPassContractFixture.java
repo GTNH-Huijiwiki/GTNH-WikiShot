@@ -181,10 +181,14 @@ public final class RegionPassContractFixture {
     /** Faces the six pass-agnostic, pass-1-eligible blocks contribute: water and ice, six faces each. */
     private static final int AGNOSTIC_PASS_ONE_FACES = 12;
 
-    private static int checks;
-    private static int failures;
+    private int checks;
+    private int failures;
 
     public static void main(String[] args) {
+        new RegionPassContractFixture().run();
+    }
+
+    private void run() {
         // 1. A pass-recording renderer emits nothing when the caller does not re-state the pass.
         Result broken = runSession(
             Arrays.asList(new PassRecordingBlock("warded_glass", 0b000001)),
@@ -294,7 +298,7 @@ public final class RegionPassContractFixture {
         System.out.println(
             failures == 0 ? "RegionPassContractFixture: PASS (" + checks + " checks)"
                 : "RegionPassContractFixture: FAIL (" + failures + " of " + checks + " checks)");
-        if (failures > 0) System.exit(1);
+        if (failures > 0) throw new AssertionError(failures + " region pass checks failed");
     }
 
     /** The deterministic order the translucent collector produces for these names. */
@@ -331,7 +335,7 @@ public final class RegionPassContractFixture {
         }
     }
 
-    private static void check(String description, boolean condition, String detail) {
+    private void check(String description, boolean condition, String detail) {
         checks++;
         if (condition) {
             System.out.println("  ok   " + description);

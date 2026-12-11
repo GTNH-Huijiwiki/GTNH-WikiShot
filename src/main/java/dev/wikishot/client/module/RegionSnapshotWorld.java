@@ -6,6 +6,7 @@ import net.minecraft.block.Block;
 import net.minecraft.entity.Entity;
 import net.minecraft.profiler.Profiler;
 import net.minecraft.tileentity.TileEntity;
+import net.minecraft.world.EnumSkyBlock;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldProvider;
 import net.minecraft.world.WorldSettings;
@@ -19,23 +20,33 @@ import dev.wikishot.selection.BlockPosition;
 /** Minimal read-only World facade for TESRs. It only exposes data frozen in one {@link BlockScene}. */
 final class RegionSnapshotWorld extends World {
 
+    private static final int WORLD_BORDER = 30000000;
+
     private final BlockScene scene;
     private final RegionLightingProfile lighting;
+    private final int uncapturedLight;
     private final Map<BlockPosition, TileEntity> tileEntities;
 
     RegionSnapshotWorld(World source, BlockScene scene, RegionLightingProfile lighting,
         Map<BlockPosition, TileEntity> tileEntities) {
-        super(
-            new SaveHandlerMP(),
-            "WikiShot Snapshot",
+        this(
             snapshotProvider(scene.dimensionId()),
             new WorldSettings(source.getWorldInfo()),
-            new Profiler());
+            scene,
+            lighting,
+            tileEntities);
+    }
+
+    RegionSnapshotWorld(WorldProvider provider, WorldSettings settings, BlockScene scene,
+        RegionLightingProfile lighting, Map<BlockPosition, TileEntity> tileEntities) {
+        super(new SaveHandlerMP(), "WikiShot Snapshot", provider, settings, new Profiler());
         this.scene = scene;
         this.lighting = lighting;
         this.tileEntities = tileEntities;
         this.isRemote = true;
+        this.skylightSubtracted = lighting.nativeLightmap ? scene.skylightSubtracted() : 0;
         this.provider.registerWorld(this);
+        this.uncapturedLight = RegionLightSample.uniform(provider.hasNoSky ? 0 : 15, 0, scene.skylightSubtracted());
         this.chunkProvider = createChunkProvider();
     }
 
@@ -56,7 +67,54 @@ final class RegionSnapshotWorld extends World {
 
     @Override
     public int getLightBrightnessForSkyBlocks(int x, int y, int z, int minimumBlockLight) {
-        return lighting.applyPackedBrightness(scene.rawBrightness(x, y, z), minimumBlockLight);
+        return lighting.applyPackedBrightness(sampledBrightness(x, y, z), minimumBlockLight);
+    }
+
+    @Override
+    public int getSkyBlockTypeBrightness(EnumSkyBlock type, int x, int y, int z) {
+        return lightChannel(sampledBrightness(x, y, z), type);
+    }
+
+    @Override
+    public int getSavedLightValue(EnumSkyBlock type, int x, int y, int z) {
+        // Vanilla returns the channel default for a missing column, even in dimensions without a sky.
+        if (!blockExists(x, 0, z)) return type.defaultLightValue;
+        int sampleY = Math.max(0, Math.min(y, getHeight() - 1));
+        return RegionLightSample.saved(lightSample(x, sampleY, z), type);
+    }
+
+    @Override
+    public int getBlockLightValue_do(int x, int y, int z, boolean useNeighborBrightness) {
+        if (!insideWorldBorder(x, z)) return 15;
+        if (y < 0) return 0;
+        int sampleY = Math.min(y, getHeight() - 1);
+        // Above the world vanilla checks air for neighbor brightness, then clamps the direct lookup to the top cell.
+        int level = RegionLightSample.scalar(lightSample(x, sampleY, z), useNeighborBrightness && y == sampleY);
+        return lighting.applyScalarBrightness(level);
+    }
+
+    @Override
+    public int getFullBlockLightValue(int x, int y, int z) {
+        if (y < 0) return 0;
+        return lighting.applyScalarBrightness(RegionLightSample.full(lightSample(x, Math.min(y, getHeight() - 1), z)));
+    }
+
+    private int sampledBrightness(int x, int y, int z) {
+        int packed = RegionLightSample.lightmap(lightSample(x, Math.max(0, y), z));
+        return provider.hasNoSky ? packed & 0xF0 : packed;
+    }
+
+    private int lightSample(int x, int y, int z) {
+        return y < getHeight() && insideWorldBorder(x, z) && scene.containsHalo(x, y, z) ? scene.lightSample(x, y, z)
+            : uncapturedLight;
+    }
+
+    private static int lightChannel(int packed, EnumSkyBlock type) {
+        return (packed >>> (type == EnumSkyBlock.Sky ? 20 : 4)) & 15;
+    }
+
+    private static boolean insideWorldBorder(int x, int z) {
+        return x >= -WORLD_BORDER && x < WORLD_BORDER && z >= -WORLD_BORDER && z < WORLD_BORDER;
     }
 
     @Override
@@ -71,7 +129,10 @@ final class RegionSnapshotWorld extends World {
 
     @Override
     public boolean blockExists(int x, int y, int z) {
-        return scene.containsHalo(x, y, z);
+        // Vanilla entities probe at y=0 to check the column before sampling light at their actual height.
+        return y >= 0 && y < getHeight()
+            && insideWorldBorder(x, z)
+            && scene.containsHalo(x, scene.contentMinimumY(), z);
     }
 
     @Override

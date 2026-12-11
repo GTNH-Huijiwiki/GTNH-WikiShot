@@ -12,6 +12,7 @@ import net.minecraft.client.resources.I18n;
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
 import dev.wikishot.client.gui.contract.CameraPreset;
+import dev.wikishot.client.gui.contract.ExportSubjectSnapshot;
 import dev.wikishot.client.gui.contract.ModuleAction;
 import dev.wikishot.client.gui.contract.ModuleActionDescriptor;
 import dev.wikishot.client.gui.contract.ModuleActionResult;
@@ -46,12 +47,28 @@ public final class RegionRenderModule implements RenderModule {
     static final String INCLUDE_ENTITIES_PARAMETER = "include_entities";
     static final String BEACON_BEAM_PARAMETER = "beacon_beam";
 
+    @FunctionalInterface
+    interface SessionFactory {
+
+        RenderSubjectSession open(BlockScene scene, RegionLightingProfile lighting, boolean includeEntities);
+    }
+
+    private final SessionFactory sessions;
     private RegionSnapshot importedSnapshot;
     private RegionLightingProfile lighting = RegionLightingProfile.BRIGHT_STUDIO;
     private boolean includeEntities = true;
     private boolean beaconBeam;
     private BeaconBeamPlan beaconPlan = BeaconBeamPlan.empty();
     private long catalogRevision;
+    private long importRevision;
+
+    public RegionRenderModule() {
+        this((scene, profile, entities) -> new RegionRenderSession(Minecraft.getMinecraft(), scene, profile, entities));
+    }
+
+    RegionRenderModule(SessionFactory sessions) {
+        this.sessions = sessions;
+    }
 
     @Override
     public ModuleDescriptor descriptor() {
@@ -66,13 +83,7 @@ public final class RegionRenderModule implements RenderModule {
     public SubjectCatalog snapshotSubjects() {
         if (importedSnapshot == null) return new SubjectCatalog(catalogRevision, Collections.emptyList());
         RegionSelection region = importedSnapshot.selection;
-        String localized = I18n.format(
-            "gui.wikishot.region.subject_snapshot",
-            region.dimensionId,
-            region.sizeX,
-            region.sizeY,
-            region.sizeZ,
-            importedSnapshot.nonAirBlocks);
+        String localized = regionName(importedSnapshot);
         String fallback = "Region dim " + region.dimensionId
             + " "
             + region.sizeX
@@ -107,24 +118,43 @@ public final class RegionRenderModule implements RenderModule {
 
     @Override
     public RenderSubjectSession openSession(String subjectId, Map<String, String> parameterOverrides) {
-        if (!CURRENT_SUBJECT_ID.equals(subjectId) || importedSnapshot == null) {
+        return captureExportSubject(subjectId, parameterOverrides).openSession();
+    }
+
+    @Override
+    public ExportSubjectSnapshot captureExportSubject(String subjectId, Map<String, String> parameterOverrides) {
+        RegionSnapshot snapshot = importedSnapshot;
+        if (!CURRENT_SUBJECT_ID.equals(subjectId) || snapshot == null) {
             throw new IllegalArgumentException("Unknown imported region: " + subjectId);
         }
-        boolean effectiveIncludeEntities = includeEntities;
-        boolean effectiveBeaconBeam = beaconBeam;
-        if (parameterOverrides != null && !parameterOverrides.isEmpty()) {
-            String entitiesValue = parameterOverrides.get(INCLUDE_ENTITIES_PARAMETER);
-            if ("true".equalsIgnoreCase(entitiesValue)) effectiveIncludeEntities = true;
-            else if ("false".equalsIgnoreCase(entitiesValue)) effectiveIncludeEntities = false;
-            String beaconValue = parameterOverrides.get(BEACON_BEAM_PARAMETER);
-            if ("true".equalsIgnoreCase(beaconValue)) effectiveBeaconBeam = true;
-            else if ("false".equalsIgnoreCase(beaconValue)) effectiveBeaconBeam = false;
-        }
-        BlockScene scene = importedSnapshot;
-        if (effectiveBeaconBeam && beaconPlan.supported()) {
-            scene = new BeaconBeamScene(scene, beaconPlan, BeaconBeamState.ON);
-        }
-        return new RegionRenderSession(Minecraft.getMinecraft(), scene, lighting, effectiveIncludeEntities);
+        boolean entities = booleanParameter(parameterOverrides, INCLUDE_ENTITIES_PARAMETER, includeEntities);
+        BeaconBeamPlan beams = booleanParameter(parameterOverrides, BEACON_BEAM_PARAMETER, beaconBeam) ? beaconPlan
+            : BeaconBeamPlan.empty();
+        RegionLightingProfile profile = lighting;
+        String key = importRevision + "/" + profile.id + "/entities=" + entities + "/beams=" + beams.supported();
+        SessionFactory factory = sessions;
+        return new ExportSubjectSnapshot(key, fileStem(snapshot.selection), regionName(snapshot), () -> {
+            BlockScene scene = beams.supported() ? new BeaconBeamScene(snapshot, beams, BeaconBeamState.ON) : snapshot;
+            return factory.open(scene, profile, entities);
+        });
+    }
+
+    private static boolean booleanParameter(Map<String, String> overrides, String key, boolean fallback) {
+        String value = overrides == null ? null : overrides.get(key);
+        if ("true".equalsIgnoreCase(value)) return true;
+        if ("false".equalsIgnoreCase(value)) return false;
+        return fallback;
+    }
+
+    private static String regionName(RegionSnapshot snapshot) {
+        RegionSelection region = snapshot.selection;
+        return I18n.format(
+            "gui.wikishot.region.subject_snapshot",
+            region.dimensionId,
+            region.sizeX,
+            region.sizeY,
+            region.sizeZ,
+            snapshot.nonAirBlocks);
     }
 
     /**
@@ -234,8 +264,10 @@ public final class RegionRenderModule implements RenderModule {
 
     @Override
     public String exportFileStem(String subjectId) {
-        RegionSelection region = importedSnapshot == null ? null : importedSnapshot.selection;
-        if (region == null) return "region";
+        return importedSnapshot == null ? "region" : fileStem(importedSnapshot.selection);
+    }
+
+    private static String fileStem(RegionSelection region) {
         return "region-dim" + region.dimensionId
             + "-"
             + region.minimum.x
@@ -297,6 +329,14 @@ public final class RegionRenderModule implements RenderModule {
 
     RegionSelection importedSelection() {
         return importedSnapshot == null ? null : importedSnapshot.selection;
+    }
+
+    void importSnapshot(RegionSnapshot snapshot) {
+        BeaconBeamPlan beams = BeaconBeamAdapter.plan(snapshot);
+        importedSnapshot = snapshot;
+        beaconPlan = beams;
+        beaconBeam = false;
+        importRevision = ++catalogRevision;
     }
 
     private CameraPreset preset(String id, String translationKey, float azimuth, float elevation) {
@@ -535,10 +575,7 @@ public final class RegionRenderModule implements RenderModule {
                         reason == null || reason.isEmpty() ? failure.getClass()
                             .getSimpleName() : reason));
             }
-            importedSnapshot = candidate;
-            beaconPlan = BeaconBeamAdapter.plan(candidate);
-            beaconBeam = false;
-            catalogRevision++;
+            importSnapshot(candidate);
             WikiShot.LOG.info(
                 "Region snapshot imported into GUI catalog: stage=capture, revision={}, dimension={}, min={}, max={}, size={}x{}x{}, "
                     + "volume={}, nonAir={}, anchors={}, extendedMetadata={}, maxMetadata={}, entities={}, "

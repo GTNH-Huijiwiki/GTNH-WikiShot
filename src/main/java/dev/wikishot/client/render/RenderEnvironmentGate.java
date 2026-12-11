@@ -17,6 +17,11 @@ public final class RenderEnvironmentGate {
     private RenderEnvironmentGate() {}
 
     public static void validate(Minecraft minecraft, String runId, String channel, int width, int height) {
+        validate(minecraft, runId, channel, width, height, true);
+    }
+
+    public static void validate(Minecraft minecraft, String runId, String channel, int width, int height,
+        boolean logEnvironment) {
         ModContainer angelica = Loader.instance()
             .getIndexedModList()
             .get("angelica");
@@ -43,7 +48,7 @@ public final class RenderEnvironmentGate {
                 "Requested render size " + width + 'x' + height + " exceeds GL_MAX_TEXTURE_SIZE=" + maxTextureSize);
         }
         int preexistingGlError = GL11.glGetError();
-        WikiShot.LOG.info(
+        if (logEnvironment || preexistingGlError != GL11.GL_NO_ERROR) WikiShot.LOG.info(
             "[{}:{}] Environment: angelica={}, shaderPack=false, framebuffer=true, size={}x{}, "
                 + "GL_MAX_TEXTURE_SIZE={}, preexistingGlError=0x{}",
             channel,

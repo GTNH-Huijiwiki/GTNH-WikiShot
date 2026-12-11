@@ -5,6 +5,10 @@ import dev.wikishot.client.render.CameraState;
 /** Relative UI camera values which a module resolves against the selected subject's bounds. */
 public final class CameraInteractionState {
 
+    public static final float ELEVATION_LIMIT = 89.0F;
+    public static final double MIN_SCALE = 0.05D;
+    public static final double MAX_SCALE = 20.0D;
+
     public final CameraState.Projection projection;
     public final float azimuth;
     public final float elevation;
@@ -56,13 +60,13 @@ public final class CameraInteractionState {
         Contracts.requireFinite(targetOffsetZ, "target offset Z");
         Contracts.requireFinite(screenOffsetX, "screen offset X");
         Contracts.requireFinite(screenOffsetY, "screen offset Y");
-        if (elevation <= -89.0F || elevation >= 89.0F) {
+        if (Math.abs(elevation) >= ELEVATION_LIMIT) {
             throw new IllegalArgumentException("Elevation must be between -89 and 89 degrees");
         }
-        if (orthographicScale < 0.05D || orthographicScale > 20.0D) {
+        if (orthographicScale < MIN_SCALE || orthographicScale > MAX_SCALE) {
             throw new IllegalArgumentException("Orthographic scale must be between 0.05 and 20");
         }
-        if (perspectiveDistanceScale < 0.05D || perspectiveDistanceScale > 20.0D) {
+        if (perspectiveDistanceScale < MIN_SCALE || perspectiveDistanceScale > MAX_SCALE) {
             throw new IllegalArgumentException("Perspective distance scale must be between 0.05 and 20");
         }
         if (fieldOfView <= 1.0F || fieldOfView >= 179.0F) {

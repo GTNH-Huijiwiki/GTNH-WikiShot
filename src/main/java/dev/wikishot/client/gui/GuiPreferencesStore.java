@@ -2,24 +2,15 @@ package dev.wikishot.client.gui;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 
 import dev.wikishot.WikiShot;
@@ -29,19 +20,19 @@ final class GuiPreferencesStore {
 
     private static final int SCHEMA_VERSION = 1;
     private static final int MAX_RECENT_PER_MODULE = 12;
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting()
-        .create();
-
-    private final File file;
+    private final GuiConfigFile file;
     private final Map<String, String> selectedSubjects = new HashMap<>();
     private final Map<String, List<String>> recentSubjects = new HashMap<>();
     private String lastModuleId = "";
     private boolean debugOpen;
     private String imageFormat = "";
+    private Boolean fastStructureWebp;
+    private JsonObject lastSaved;
 
     GuiPreferencesStore(File minecraftDirectory) {
-        file = new File(new File(minecraftDirectory, "config/wikishot"), "gui-preferences.json");
+        file = new GuiConfigFile(minecraftDirectory, "gui-preferences.json", SCHEMA_VERSION);
         load();
+        lastSaved = toJson();
     }
 
     String lastModuleId() {
@@ -71,6 +62,14 @@ final class GuiPreferencesStore {
         imageFormat = value == null ? "" : value;
     }
 
+    Boolean fastStructureWebp() {
+        return fastStructureWebp;
+    }
+
+    void setFastStructureWebp(boolean fast) {
+        fastStructureWebp = fast;
+    }
+
     void observe(String moduleId, String subjectId) {
         if (moduleId == null || moduleId.trim()
             .isEmpty()) return;
@@ -91,15 +90,22 @@ final class GuiPreferencesStore {
     }
 
     void save() throws IOException {
-        File parent = file.getParentFile();
-        if (!parent.isDirectory() && !parent.mkdirs()) {
-            throw new IOException("Cannot create GUI preference directory: " + parent.getAbsolutePath());
-        }
+        // Closing the screen is an automatic save, including when a newer file was opened for navigation only.
+        if (file.isReadOnly()) return;
+        JsonObject root = toJson();
+        if (root.equals(lastSaved)) return;
+        file.write(root);
+        lastSaved = root;
+        WikiShot.LOG.info("Saved WikiShot GUI navigation preferences to {}", file.path);
+    }
+
+    private JsonObject toJson() {
         JsonObject root = new JsonObject();
         root.addProperty("schemaVersion", SCHEMA_VERSION);
         root.addProperty("lastModuleId", lastModuleId);
         root.addProperty("debugOpen", debugOpen);
         root.addProperty("imageFormat", imageFormat);
+        if (fastStructureWebp != null) root.addProperty("fastStructureWebp", fastStructureWebp);
         JsonObject selected = new JsonObject();
         for (Map.Entry<String, String> entry : selectedSubjects.entrySet()) {
             selected.addProperty(entry.getKey(), entry.getValue());
@@ -112,79 +118,79 @@ final class GuiPreferencesStore {
             recent.add(entry.getKey(), values);
         }
         root.add("recentSubjects", recent);
-
-        File temporary = new File(parent, file.getName() + ".tmp");
-        try (Writer writer = Files.newBufferedWriter(temporary.toPath(), StandardCharsets.UTF_8)) {
-            GSON.toJson(root, writer);
-        }
-        try {
-            Files.move(
-                temporary.toPath(),
-                file.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException unsupported) {
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
-        WikiShot.LOG.info("Saved WikiShot GUI navigation preferences to {}", file.getAbsolutePath());
+        return root;
     }
 
     private void load() {
-        if (!file.isFile()) return;
-        try (Reader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
-            JsonObject root = new JsonParser().parse(reader)
-                .getAsJsonObject();
-            int schema = root.get("schemaVersion")
-                .getAsInt();
-            if (schema != SCHEMA_VERSION) throw new IOException("Unsupported GUI preference schema: " + schema);
-            lastModuleId = optionalString(root, "lastModuleId");
-            debugOpen = root.has("debugOpen") && root.get("debugOpen")
-                .getAsBoolean();
-            imageFormat = optionalString(root, "imageFormat");
-            JsonObject selected = root.getAsJsonObject("selectedSubjects");
-            if (selected != null) {
-                for (Map.Entry<String, JsonElement> entry : selected.entrySet()) {
-                    String value = entry.getValue()
-                        .getAsString();
-                    if (!entry.getKey()
-                        .trim()
-                        .isEmpty()
-                        && !value.trim()
-                            .isEmpty())
-                        selectedSubjects.put(entry.getKey(), value);
-                }
+        JsonObject root = file.read();
+        if (root == null) return;
+        lastModuleId = stringValue(root.get("lastModuleId"));
+        debugOpen = Boolean.TRUE.equals(booleanValue(root.get("debugOpen")));
+        imageFormat = stringValue(root.get("imageFormat"));
+        fastStructureWebp = booleanValue(root.get("fastStructureWebp"));
+        JsonObject selected = optionalObject(root, "selectedSubjects");
+        if (selected != null) {
+            for (Map.Entry<String, JsonElement> entry : selected.entrySet()) {
+                String value = stringValue(entry.getValue());
+                if (entry.getKey()
+                    .trim()
+                    .isEmpty()
+                    || value.trim()
+                        .isEmpty())
+                    file.preserveOriginal();
+                else selectedSubjects.put(entry.getKey(), value);
             }
-            JsonObject recent = root.getAsJsonObject("recentSubjects");
-            if (recent != null) loadRecent(recent);
-            WikiShot.LOG.info("Loaded WikiShot GUI navigation preferences from {}", file.getAbsolutePath());
-        } catch (Exception failure) {
-            lastModuleId = "";
-            debugOpen = false;
-            imageFormat = "";
-            selectedSubjects.clear();
-            recentSubjects.clear();
-            WikiShot.LOG.warn("Cannot load WikiShot GUI preferences; using safe defaults: {}", file, failure);
         }
+        JsonObject recent = optionalObject(root, "recentSubjects");
+        if (recent != null) loadRecent(recent);
+        WikiShot.LOG.info("Loaded WikiShot GUI navigation preferences from {}", file.path);
     }
 
     private void loadRecent(JsonObject root) {
         for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
-            if (!entry.getValue()
-                .isJsonArray()) continue;
+            if (entry.getKey()
+                .trim()
+                .isEmpty()
+                || !entry.getValue()
+                    .isJsonArray()) {
+                file.preserveOriginal();
+                continue;
+            }
             List<String> values = new ArrayList<>();
-            for (JsonElement element : entry.getValue()
-                .getAsJsonArray()) {
-                String id = element.getAsString();
+            JsonArray stored = entry.getValue()
+                .getAsJsonArray();
+            for (JsonElement element : stored) {
+                String id = stringValue(element);
                 if (!id.trim()
                     .isEmpty() && !values.contains(id)) values.add(id);
                 if (values.size() >= MAX_RECENT_PER_MODULE) break;
             }
+            if (stored.size() != values.size()) file.preserveOriginal();
             if (!values.isEmpty()) recentSubjects.put(entry.getKey(), values);
         }
     }
 
-    private static String optionalString(JsonObject object, String key) {
-        return object.has(key) ? object.get(key)
-            .getAsString() : "";
+    private JsonObject optionalObject(JsonObject root, String key) {
+        JsonElement value = root.get(key);
+        if (value == null) return null;
+        if (value.isJsonObject()) return value.getAsJsonObject();
+        file.preserveOriginal();
+        return null;
+    }
+
+    private String stringValue(JsonElement value) {
+        if (value == null) return "";
+        if (value.isJsonPrimitive()) return value.getAsString();
+        file.preserveOriginal();
+        return "";
+    }
+
+    private Boolean booleanValue(JsonElement value) {
+        if (value == null) return null;
+        String text = stringValue(value);
+        if ("true".equalsIgnoreCase(text)) return true;
+        if ("false".equalsIgnoreCase(text)) return false;
+        file.preserveOriginal();
+        return null;
     }
 }

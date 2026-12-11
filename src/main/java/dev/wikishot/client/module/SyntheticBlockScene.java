@@ -3,6 +3,7 @@ package dev.wikishot.client.module;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -56,7 +57,6 @@ import dev.wikishot.selection.BlockPosition;
  */
 final class SyntheticBlockScene implements BlockScene {
 
-    private static final int FULL_BRIGHTNESS = 0x00F000F0;
     private static final int WORLD_HEIGHT = 256;
 
     private final String sceneId;
@@ -191,14 +191,28 @@ final class SyntheticBlockScene implements BlockScene {
     }
 
     @Override
+    public List<BlockPosition> previewPositions() {
+        List<BlockPosition> positions = new ArrayList<>();
+        for (Map.Entry<BlockPosition, Block> entry : blocks.entrySet()) {
+            Block block = entry.getValue();
+            if (containsContent(entry.getKey()) && block != null && block != Blocks.air) positions.add(entry.getKey());
+        }
+        positions.sort(
+            Comparator.comparingInt((BlockPosition p) -> p.y)
+                .thenComparingInt(p -> p.z)
+                .thenComparingInt(p -> p.x));
+        return positions;
+    }
+
+    @Override
     public int metadata(int x, int y, int z) {
         Integer value = metadata.get(new BlockPosition(x, y, z));
         return value == null ? 0 : value.intValue();
     }
 
     @Override
-    public int rawBrightness(int x, int y, int z) {
-        return FULL_BRIGHTNESS;
+    public int lightSample(int x, int y, int z) {
+        return RegionLightSample.FULL_BRIGHT;
     }
 
     @Override

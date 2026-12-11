@@ -1,7 +1,9 @@
 package dev.wikishot.client.export;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,65 +40,70 @@ public final class BatchDumpService {
 
     public static Result enqueue(RenderModule module, Iterable<RenderSubjectDescriptor> subjects,
         CameraInteractionState camera, OutputSettings output, ExportFormat format, BatchExportJob.Source source) {
-        if (module == null || subjects == null
+        return enqueueFormats(
+            BatchExportController.INSTANCE,
+            module,
+            subjects,
+            camera,
+            output,
+            Collections.singletonList(format),
+            source);
+    }
+
+    public static Result enqueueFormats(BatchExportController queue, RenderModule module,
+        Iterable<RenderSubjectDescriptor> subjects, CameraInteractionState camera, OutputSettings output,
+        List<ExportFormat> formats, BatchExportJob.Source source) {
+        if (queue == null || module == null
+            || subjects == null
             || camera == null
             || output == null
-            || format == null
+            || formats == null
             || source == null) {
             throw new IllegalArgumentException("Batch dump parameters are required");
         }
-        BatchExportController queue = BatchExportController.INSTANCE;
+        Set<ExportFormat> uniqueFormats = new LinkedHashSet<>(formats);
+        if (uniqueFormats.isEmpty() || uniqueFormats.contains(null)) {
+            throw new IllegalArgumentException("Batch dump requires at least one format and every format must be set");
+        }
         List<BatchExportJob> existing = queue.snapshot();
-        List<RenderSubjectDescriptor> additions = new ArrayList<>();
-        List<ExportRequest> requests = new ArrayList<>();
+        List<BatchExportJob.Entry> additions = new ArrayList<>();
+        List<RenderSubjectDescriptor> selected = new ArrayList<>();
         Set<String> seenSubjects = new HashSet<>();
         int matched = 0;
         int duplicates = 0;
         for (RenderSubjectDescriptor subject : subjects) {
             matched++;
-            Map<String, String> subjectParameters = module.subjectParameters(subject.id)
-                .values();
-            ExportRequest request = new ExportRequest(
-                module.descriptor().id,
-                subject.id,
-                camera,
-                output,
-                subjectParameters,
-                format);
-            if (!seenSubjects.add(subject.id)) {
-                duplicates++;
-                continue;
-            }
-            for (ExportRequest variant : request.variants(module)) {
-                if (contains(existing, variant)) {
-                    duplicates++;
-                } else {
-                    additions.add(subject);
-                    requests.add(variant);
+            if (seenSubjects.add(subject.id)) selected.add(subject);
+            else duplicates++;
+        }
+        if (selected.isEmpty()) throw new IllegalArgumentException("Batch dump matched no subjects");
+        String moduleId = module.descriptor().id;
+        for (ExportFormat format : uniqueFormats) {
+            boolean usesStructureWebp = format != ExportFormat.PNG && module.supportsStructureExport();
+            for (RenderSubjectDescriptor subject : selected) {
+                Map<String, String> parameters = module.subjectParameters(subject.id)
+                    .values();
+                ExportRequest request = new ExportRequest(moduleId, subject.id, camera, output, parameters, format);
+                for (ExportRequest variant : request.variants(module)) {
+                    if (contains(existing, variant, usesStructureWebp)) duplicates++;
+                    else additions.add(BatchExportJob.Entry.forDump(variant, subject));
                 }
             }
         }
-        if (matched == 0) throw new IllegalArgumentException("Batch dump matched no subjects");
-        int remaining = BatchExportController.MAX_JOBS - queue.size();
-        if (additions.size() > remaining) {
-            throw new IllegalStateException(
-                "Batch dump needs " + additions.size() + " free queue slots, but only " + remaining + " remain");
-        }
-        for (int index = 0; index < additions.size(); index++) {
-            queue.enqueueDump(requests.get(index), additions.get(index), source);
-        }
+        queue.enqueueAll(additions, source);
         return new Result(matched, additions.size(), duplicates);
     }
 
-    private static boolean contains(List<BatchExportJob> jobs, ExportRequest request) {
+    private static boolean contains(List<BatchExportJob> jobs, ExportRequest request, boolean usesStructureWebp) {
         for (BatchExportJob job : jobs) {
-            if (sameRequest(job.request, request)) return true;
+            if ((!usesStructureWebp || job.request.output.fastStructureWebp == request.output.fastStructureWebp)
+                && sameRequest(job.request, request)) return true;
         }
         return false;
     }
 
     private static boolean sameRequest(ExportRequest left, ExportRequest right) {
-        return left.moduleId.equals(right.moduleId) && left.subjectId.equals(right.subjectId)
+        return left.sameSubjectContent(right) && left.fileSuffix.equals(right.fileSuffix)
             && left.format == right.format
             && left.subjectParameters.equals(right.subjectParameters)
             && left.output.width == right.output.width

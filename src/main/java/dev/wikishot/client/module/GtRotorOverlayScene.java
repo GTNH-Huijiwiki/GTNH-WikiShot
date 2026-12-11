@@ -9,6 +9,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.biome.BiomeGenBase;
 
 import dev.wikishot.client.render.Bounds3d;
+import dev.wikishot.selection.BlockPosition;
 
 /**
  * A {@link BlockScene} that adds exactly one thing to the scene it wraps: the machine's own nine-cell rotor overlay,
@@ -117,13 +118,18 @@ final class GtRotorOverlayScene implements BlockScene {
     }
 
     @Override
+    public List<BlockPosition> previewPositions() {
+        return delegate.previewPositions();
+    }
+
+    @Override
     public int metadata(int x, int y, int z) {
         return delegate.metadata(x, y, z);
     }
 
     @Override
-    public int rawBrightness(int x, int y, int z) {
-        return delegate.rawBrightness(x, y, z);
+    public int lightSample(int x, int y, int z) {
+        return delegate.lightSample(x, y, z);
     }
 
     @Override
@@ -139,6 +145,11 @@ final class GtRotorOverlayScene implements BlockScene {
     @Override
     public int worldHeight() {
         return delegate.worldHeight();
+    }
+
+    @Override
+    public int skylightSubtracted() {
+        return delegate.skylightSubtracted();
     }
 
     @Override

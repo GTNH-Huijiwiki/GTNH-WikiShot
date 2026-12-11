@@ -54,7 +54,7 @@ import dev.wikishot.selection.BlockPosition;
  * so an equal-but-different world would be a silent miss and a picture missing its overlay.
  * </p>
  */
-final class RegionBlockAccess implements IBlockAccessExtended {
+class RegionBlockAccess implements IBlockAccessExtended {
 
     private final BlockScene scene;
     private final RegionLightingProfile lighting;
@@ -68,6 +68,10 @@ final class RegionBlockAccess implements IBlockAccessExtended {
         this.lighting = lighting;
         this.tileEntities = tileEntities;
         this.snapshotWorld = snapshotWorld;
+    }
+
+    RegionBlockAccess(RegionBlockAccess other) {
+        this(other.scene, other.lighting, other.tileEntities, other.snapshotWorld);
     }
 
     /**

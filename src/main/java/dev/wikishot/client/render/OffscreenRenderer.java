@@ -1,13 +1,18 @@
 package dev.wikishot.client.render;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.shader.Framebuffer;
 
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL12;
 import org.lwjgl.opengl.GL30;
+import org.lwjgl.opengl.GLContext;
 
 import dev.wikishot.WikiShot;
 
@@ -15,6 +20,17 @@ import dev.wikishot.WikiShot;
 public final class OffscreenRenderer {
 
     public Result render(OffscreenRenderRequest request, RenderCallback callback) throws Exception {
+        try (Frames frames = new Frames()) {
+            return frames.render(request, callback);
+        }
+    }
+
+    private static Result renderFrame(OffscreenRenderRequest request, RenderCallback callback, Frames frames,
+        boolean convertImage) throws Exception {
+        int renderWidth = Math.multiplyExact(request.width, request.samples);
+        int renderHeight = Math.multiplyExact(request.height, request.samples);
+        // Includes the direct buffer required if the GPU resolve is unavailable.
+        Math.multiplyExact(Math.multiplyExact(renderWidth, renderHeight), Integer.BYTES);
         long totalStarted = System.nanoTime();
         RenderStateGuard guard = new RenderStateGuard();
         Framebuffer framebuffer = null;
@@ -24,9 +40,8 @@ public final class OffscreenRenderer {
         long readbackNanos;
         long conversionNanos;
         RenderedImage image;
-        int renderWidth = request.width * request.samples;
-        int renderHeight = request.height * request.samples;
         try {
+            guard.prepareFramebuffer();
             framebuffer = new Framebuffer(renderWidth, renderHeight, true);
             framebufferId = framebuffer.framebufferObject;
             framebufferTexture = framebuffer.framebufferTexture;
@@ -48,19 +63,30 @@ public final class OffscreenRenderer {
             renderNanos = System.nanoTime() - renderStarted;
 
             long readbackStarted = System.nanoTime();
-            ByteBuffer pixels = BufferUtils.createByteBuffer(renderWidth * renderHeight * 4);
             guard.preparePixelReadback();
-            GL11.glReadPixels(0, 0, renderWidth, renderHeight, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+            boolean resolved = request.samples == 2 && !guard.openGlEs
+                && frames.readResolved(framebuffer, request.width, request.height);
+            if (!resolved) {
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, framebufferId);
+                GL11.glReadBuffer(GL30.GL_COLOR_ATTACHMENT0);
+                frames.readPixels(renderWidth, renderHeight, guard.openGlEs);
+            }
             verifyNoGlError(request, "pixel-readback");
             readbackNanos = System.nanoTime() - readbackStarted;
 
             long conversionStarted = System.nanoTime();
-            if (request.samples > 1) pixels = average(pixels, request.width, request.height, request.samples);
-            image = RenderedImage.fromRgba(pixels, request.width, request.height);
+            image = null;
+            if (convertImage) {
+                image = resolved ? RenderedImage.fromResolved(frames.pixels, request.width, request.height)
+                    : RenderedImage.fromSamples(frames.pixels, request.width, request.height, request.samples);
+            }
             conversionNanos = System.nanoTime() - conversionStarted;
         } finally {
-            if (framebuffer != null) framebuffer.deleteFramebuffer();
-            guard.close();
+            try {
+                if (framebuffer != null) framebuffer.deleteFramebuffer();
+            } finally {
+                guard.close();
+            }
         }
         verifyNoGlError(request, "state-restore");
         return new Result(
@@ -73,34 +99,73 @@ public final class OffscreenRenderer {
             System.nanoTime() - totalStarted);
     }
 
-    /**
-     * Averages each square of samples into one pixel. The framebuffer holds colour already weighted by alpha, so a
-     * plain average of the four channels is right at transparent edges too.
-     */
-    private static ByteBuffer average(ByteBuffer samples, int width, int height, int factor) {
-        ByteBuffer pixels = BufferUtils.createByteBuffer(width * height * 4);
-        int stride = width * factor * 4;
-        byte[] rows = new byte[stride * factor];
-        byte[] row = new byte[width * 4];
-        int count = factor * factor;
-        for (int y = 0; y < height; y++) {
-            samples.position(y * factor * stride);
-            samples.get(rows);
-            for (int x = 0; x < width; x++) {
-                for (int channel = 0; channel < 4; channel++) {
-                    int sum = count / 2;
-                    for (int dy = 0; dy < factor; dy++) {
-                        for (int dx = 0; dx < factor; dx++) {
-                            sum += rows[dy * stride + (x * factor + dx) * 4 + channel] & 255;
-                        }
-                    }
-                    row[x * 4 + channel] = (byte) (sum / count);
-                }
-            }
-            pixels.put(row);
+    /** Reuses readback storage, a shader and a resolve target across an export's still and animation frames. */
+    public static final class Frames implements AutoCloseable {
+
+        private final SupersampleResolve resolve = new SupersampleResolve();
+        private ByteBuffer storage;
+        private IntBuffer pixels;
+        private boolean gpuUnavailable;
+
+        public Result render(OffscreenRenderRequest request, RenderCallback callback) throws Exception {
+            return renderFrame(request, callback, this, true);
         }
-        pixels.flip();
-        return pixels;
+
+        /** Bottom-up premultiplied ARGB for one silhouette probe. The next read reuses its storage. */
+        public IntBuffer renderProbe(OffscreenRenderRequest request, RenderCallback callback) throws Exception {
+            if (request.samples != 1) throw new IllegalArgumentException("A silhouette probe requires one sample");
+            renderFrame(request, callback, this, false);
+            return pixels.asReadOnlyBuffer();
+        }
+
+        private boolean readResolved(Framebuffer source, int width, int height) {
+            if (gpuUnavailable || !GLContext.getCapabilities().OpenGL30) return false;
+            try {
+                resolve.draw(source.framebufferTexture, width, height);
+                readPixels(width, height, false);
+                int error = GL11.glGetError();
+                if (error != GL11.GL_NO_ERROR)
+                    throw new IllegalStateException("GL error 0x" + Integer.toHexString(error));
+                return true;
+            } catch (IOException | RuntimeException | LinkageError failure) {
+                gpuUnavailable = true;
+                resolve.close();
+                // The callback was checked before entering the optional pass. Keep its source intact for the CPU retry.
+                for (int i = 0; i < 16 && GL11.glGetError() != GL11.GL_NO_ERROR; i++) {
+                    // A lost context can keep reporting errors. Leave the retry to the checked readback below.
+                }
+                WikiShot.LOG.warn("GPU downsampling unavailable, using CPU samples for this export", failure);
+                return false;
+            }
+        }
+
+        private void readPixels(int width, int height, boolean openGlEs) {
+            int count = width * height;
+            if (pixels == null || pixels.capacity() < count) {
+                storage = BufferUtils.createByteBuffer(count * Integer.BYTES);
+                pixels = storage.asIntBuffer();
+            }
+            pixels.clear();
+            pixels.limit(count);
+            if (openGlEs) {
+                // ES guarantees RGBA bytes. Read RRGGBBAA in address order on either endian host.
+                storage.clear();
+                storage.limit(count * Integer.BYTES);
+                GL11.glReadPixels(0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, storage);
+                IntBuffer rgba = storage.order(ByteOrder.BIG_ENDIAN)
+                    .asIntBuffer();
+                for (int i = 0; i < count; i++) pixels.put(i, Integer.rotateRight(rgba.get(i), Byte.SIZE));
+                return;
+            }
+            GL11.glReadPixels(0, 0, width, height, GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+        }
+
+        @Override
+        public void close() {
+            resolve.close();
+            storage = null;
+            pixels = null;
+        }
     }
 
     static void applyCamera(CameraState camera, int width, int height) {

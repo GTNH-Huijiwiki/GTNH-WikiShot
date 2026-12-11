@@ -9,6 +9,7 @@ import cpw.mods.fml.common.event.FMLInitializationEvent;
 import dev.wikishot.client.command.CommandWikiShotLab;
 import dev.wikishot.client.export.AutorunController;
 import dev.wikishot.client.export.BatchExportController;
+import dev.wikishot.client.export.RenderEnvironment;
 import dev.wikishot.client.gui.WikiShotGuiController;
 import dev.wikishot.client.selection.RegionSelectionLifecycle;
 import dev.wikishot.client.selection.SelectionWandMouseHandler;
@@ -20,6 +21,7 @@ public class ClientProxy extends CommonProxy {
     @Override
     public void init(FMLInitializationEvent event) {
         super.init(event);
+        RenderEnvironment.register();
         ClientCommandHandler.instance.registerCommand(new CommandWikiShotLab());
         ClientRegistry.registerKeyBinding(WikiShotGuiController.OPEN_GUI);
         FMLCommonHandler.instance()
@@ -38,6 +40,7 @@ public class ClientProxy extends CommonProxy {
             .bus()
             .register(RegionSelectionLifecycle.INSTANCE);
         MinecraftForge.EVENT_BUS.register(SelectionWandMouseHandler.INSTANCE);
+        MinecraftForge.EVENT_BUS.register(WikiShotGuiController.INSTANCE);
         AutorunController autorun = AutorunController.fromSystemProperty();
         if (autorun != null) {
             FMLCommonHandler.instance()

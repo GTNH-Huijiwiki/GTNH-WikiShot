@@ -89,9 +89,20 @@ final class BloodMagicMultiblockDefinitions {
     }
 
     private static Object read(Object target, String accessor) throws ReflectiveOperationException {
-        Method method = target.getClass()
-            .getMethod(accessor);
-        return method.invoke(target);
+        try {
+            Method method = target.getClass()
+                .getMethod(accessor);
+            return method.invoke(target);
+        } catch (NoSuchMethodException missingMethod) {
+            for (Class<?> type = target.getClass(); type != null; type = type.getSuperclass()) {
+                try {
+                    Field field = type.getDeclaredField(accessor);
+                    field.setAccessible(true);
+                    return field.get(target);
+                } catch (NoSuchFieldException ignored) {}
+            }
+            throw missingMethod;
+        }
     }
 
     private static int readInt(Object target, String accessor) throws ReflectiveOperationException {

@@ -9,7 +9,6 @@ import java.util.Map;
 import net.minecraft.block.Block;
 import net.minecraft.client.renderer.tileentity.TileEntityRendererDispatcher;
 import net.minecraft.item.ItemStack;
-import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.AxisAlignedBB;
 import net.minecraft.world.World;
@@ -136,23 +135,24 @@ final class MultiblockConstructionDriver {
         final int coilLit;
         final long buildMillis;
 
-        private Result(BlockScene scene, String constructPath, String fallbackReason, int structureBlocks,
-            int tileEntities, int frozenTileEntities, int survivalIterations, int filledCandidates,
-            String runningEffect, int refrozenCarriers, int hiddenBlocks, int coilSlots, int coilLit,
-            long buildMillis) {
+        private Result(BlockScene scene, String constructPath, String fallbackReason, GtFrozenStructure frozen,
+            Attempt attempt, MultiblockEffectInstallation installation, GtMultiblockEntry entry, long buildMillis) {
             this.scene = scene;
             this.constructPath = constructPath;
             this.fallbackReason = fallbackReason;
-            this.structureBlocks = structureBlocks;
-            this.tileEntities = tileEntities;
-            this.frozenTileEntities = frozenTileEntities;
-            this.survivalIterations = survivalIterations;
-            this.filledCandidates = filledCandidates;
-            this.runningEffect = runningEffect;
-            this.refrozenCarriers = refrozenCarriers;
-            this.hiddenBlocks = hiddenBlocks;
-            this.coilSlots = coilSlots;
-            this.coilLit = coilLit;
+            structureBlocks = frozen.blocks.size();
+            tileEntities = attempt.world.placedTileEntities()
+                .size();
+            frozenTileEntities = frozen.tileNbt.size();
+            survivalIterations = attempt.survivalIterations;
+            filledCandidates = attempt.filledCandidates;
+            runningEffect = installation == null ? "" : effectId(entry);
+            refrozenCarriers = installation == null ? 0
+                : installation.refreezePositions()
+                    .size();
+            hiddenBlocks = installation == null ? 0 : installation.hiddenBlocks();
+            coilSlots = frozen.coilSlots;
+            coilLit = frozen.coilLit;
             this.buildMillis = buildMillis;
         }
     }
@@ -431,14 +431,32 @@ final class MultiblockConstructionDriver {
         }
     }
 
-    /** Runs the same single construction protocol used for the final preview, for parameter and feature probes. */
-    private static void runPreferredProtocol(GtMultiblockAccess.Resolved access, GtMultiblockEntry entry,
-        Object controller, ItemStack trigger, MultiblockPreviewWorld world, WorldMutationJournal journal) {
+    private static MultiblockPreviewWorld newProbeWorld(World source, boolean preserveBeaconTiles) {
+        return new MultiblockPreviewWorld(
+            source,
+            new WorldMutationJournal(MAX_BLOCK_WRITES),
+            PROBE_TILE_ENTITIES,
+            preserveBeaconTiles);
+    }
+
+    private static void buildProbe(MultiblockPreviewWorld world, GtMultiblockEntry entry,
+        GtMultiblockAccess.Resolved access, MultiblockStructureParameters parameters) {
+        Object controller = placeController(world, entry, access);
+        ItemStack trigger = applyParameters(access, parameters);
+        runProbeProtocol(world, entry, access, controller, trigger);
+    }
+
+    /** Channel observation supplies an instrumented trigger and follows the same preview protocol. */
+    private static void runProbeProtocol(MultiblockPreviewWorld world, GtMultiblockEntry entry,
+        GtMultiblockAccess.Resolved access, Object controller, ItemStack trigger) {
+        applyProtocolDefaults(access, entry, trigger);
+        previewHook(access, controller, trigger, true);
         if (usesNeiSurvivalProtocol(access, entry)) {
-            runSurvival(access, controller, trigger, world, journal, false);
+            runSurvival(access, controller, trigger, world, world.journal(), false);
         } else {
             runConstruct(access, controller, trigger);
         }
+        previewHook(access, controller, trigger, false);
     }
 
     /**
@@ -601,27 +619,6 @@ final class MultiblockConstructionDriver {
         } catch (RuntimeException | LinkageError unloggable) {
             // A diagnostic must never be the reason a structure fails to build.
         }
-    }
-
-    /** Says which hatches the built structure holds, the one thing the two hatch builds are meant to differ in. */
-    private static void logHatches(GtMultiblockEntry entry, MultiblockPreviewWorld world,
-        MultiblockStructureParameters parameters) {
-        Map<String, Integer> kinds = new java.util.TreeMap<>();
-        int count = 0;
-        for (TileEntity tileEntity : world.placedTileEntities()
-            .values()) {
-            String kind = GtMultiblockAccess.hatchKind(tileEntity);
-            if (kind == null) continue;
-            kinds.merge(kind, Integer.valueOf(1), Integer::sum);
-            count++;
-        }
-        WikiShot.LOG.info(
-            "Structure hatches: module={}, subject={}, requested={}, placed={}, kinds={}",
-            GtMultiblockModule.ID,
-            entry.subjectId,
-            Boolean.valueOf(parameters != null && parameters.hatches),
-            Integer.valueOf(count),
-            kinds);
     }
 
     private static String blockName(Block block) {
@@ -1087,75 +1084,60 @@ final class MultiblockConstructionDriver {
         MultiblockEffectInstallation installation, MultiblockStructureParameters parameters,
         MultiblockFormedStateAdapter.Outcome formedState, long started) {
         MultiblockPreviewWorld world = attempt.world;
-        Map<BlockPosition, Block> blocks = new LinkedHashMap<>(world.placedBlocks());
-        Map<BlockPosition, Integer> metadata = new LinkedHashMap<>();
-        int minimumX = Integer.MAX_VALUE;
-        int minimumY = Integer.MAX_VALUE;
-        int minimumZ = Integer.MAX_VALUE;
-        int maximumX = Integer.MIN_VALUE;
-        int maximumY = Integer.MIN_VALUE;
-        int maximumZ = Integer.MIN_VALUE;
-        for (BlockPosition position : blocks.keySet()) {
-            metadata.put(position, Integer.valueOf(world.metadataOf(position)));
-            minimumX = Math.min(minimumX, position.x);
-            minimumY = Math.min(minimumY, position.y);
-            minimumZ = Math.min(minimumZ, position.z);
-            maximumX = Math.max(maximumX, position.x);
-            maximumY = Math.max(maximumY, position.y);
-            maximumZ = Math.max(maximumZ, position.z);
+        GtFrozenStructure frozen = new GtFrozenStructure(entry, world, parameters);
+        Bounds3d bounds = bounds(entry, world, frozen.minimum, frozen.maximum, installation);
+        List<String> debugLines = describeBuild(
+            frozen,
+            entry,
+            attempt,
+            path,
+            fallbackReason,
+            parameters,
+            formedState,
+            installation);
+        // Nothing in a stopped machine advances its own animation fields while being drawn, and re-reading
+        // hundreds of GregTech NBT blobs every frame would be ruinous. A running machine restores only the
+        // carriers its effect named, never the structure.
+        SyntheticBlockScene scene = new SyntheticBlockScene(
+            entry.subjectId,
+            frozen.minimum,
+            frozen.maximum,
+            frozen.blocks,
+            frozen.metadata,
+            frozen.tileNbt,
+            bounds,
+            debugLines,
+            false,
+            installation == null ? java.util.Collections.<BlockPosition>emptySet() : installation.refreezePositions());
+        // Wrapped, not rebuilt: the scene keeps its own per-frame policy and the beam layer only adds a fixed
+        // clock and a re-freeze. A machine with no beacons, or with the switch off, is handed over untouched.
+        BlockScene renderedScene = scene;
+        if (frozen.beacons.supported() && parameters != null && parameters.beaconBeam == BeaconBeamState.ON) {
+            renderedScene = new BeaconBeamScene(scene, frozen.beacons, parameters.beaconBeam);
         }
-        BlockPosition minimum = new BlockPosition(minimumX, minimumY, minimumZ);
-        BlockPosition maximum = new BlockPosition(maximumX, maximumY, maximumZ);
+        // The rotor layer is deliberately not added here, although the beam layer is. This result is cached and
+        // shared between sessions, and the rotor layer carries session-scoped state — the world whose overlay table
+        // it registered into — because that table is global and keyed by world instance. A cached wrapper would let
+        // a second session mistake the first session's registration for its own and then unregister the first
+        // session's world. It is put on per session instead, in GtMultiblockModule.openSession, so what is returned
+        // and cached here stays safe to share.
+        long buildMillis = (System.nanoTime() - started) / 1_000_000L;
+        Result result = new Result(
+            renderedScene,
+            path,
+            fallbackReason,
+            frozen,
+            attempt,
+            installation,
+            entry,
+            buildMillis);
+        logBuiltStructure(entry, result, frozen, world.journal(), installation);
+        return result;
+    }
 
-        // One pass, before the freeze: the running state is metadata, and nothing after this point writes it.
-        GtHeatingCoilPlan coilPlan = GtHeatingCoilAdapter.plan(blocks, metadata);
-        int coilSlots = coilPlan.size();
-        int coilLit = 0;
-        if (parameters != null && parameters.coilRuntime == GtCoilRuntimeState.WORKING) {
-            coilLit = GtHeatingCoilAdapter.apply(coilPlan, GtCoilRuntimeState.WORKING, metadata);
-        }
-        // A beam is not metadata, so nothing is written here. This is only where the structure is asked which of
-        // its blocks are beacons; the state is frozen by the scene, once per frame, because the vanilla renderer
-        // advances the beam scale every time it draws one.
-        BeaconBeamPlan beaconPlan = BeaconBeamAdapter.plan(blocks);
-
-        if (world.journal()
-            .tileEntityOverflows() > 0) {
-            throw new StageFailure(
-                STAGE_FREEZE,
-                "Structure needed more than " + MAX_TILE_ENTITIES + " TileEntities",
-                null);
-        }
-        logHatches(entry, world, parameters);
-        Map<BlockPosition, NBTTagCompound> frozen = new LinkedHashMap<>();
-        int failures = 0;
-        for (Map.Entry<BlockPosition, TileEntity> tile : world.placedTileEntities()
-            .entrySet()) {
-            try {
-                NBTTagCompound nbt = new NBTTagCompound();
-                tile.getValue()
-                    .writeToNBT(nbt);
-                if (nbt.getString("id")
-                    .isEmpty()) {
-                    failures++;
-                    continue;
-                }
-                frozen.put(tile.getKey(), nbt);
-            } catch (RuntimeException | LinkageError failure) {
-                failures++;
-                WikiShot.LOG.warn(
-                    "Structure TileEntity could not be frozen and is dropped from the scene: subject={}, "
-                        + "stage=freeze, class={}, pos={}",
-                    entry.subjectId,
-                    tile.getValue()
-                        .getClass()
-                        .getName(),
-                    tile.getKey(),
-                    failure);
-            }
-        }
-
-        Bounds3d bounds = bounds(entry, world, minimum, maximum, installation);
+    private static List<String> describeBuild(GtFrozenStructure frozen, GtMultiblockEntry entry, Attempt attempt,
+        String path, String fallbackReason, MultiblockStructureParameters parameters,
+        MultiblockFormedStateAdapter.Outcome formedState, MultiblockEffectInstallation installation) {
         List<String> debugLines = new ArrayList<>();
         // constructPlaced is reported next to blocks on purpose, and the two are not the same number. It is what
         // the machine's own construct placed, before the candidate fill pass ran; blocks is the finished picture.
@@ -1164,11 +1146,11 @@ final class MultiblockConstructionDriver {
         // only: a survival attempt measures the same number twice, where the path itself already says so.
         String constructPlaced = "construct".equals(path) ? ", constructPlaced=" + attempt.constructPlacedBlocks : "";
         debugLines.add(
-            "Structure: blocks=" + blocks.size()
+            "Structure: blocks=" + frozen.blocks.size()
                 + constructPlaced
                 + ", tileNBT="
-                + frozen.size()
-                + (failures > 0 ? " (+" + failures + " dropped)" : "")
+                + frozen.tileNbt.size()
+                + (frozen.droppedTiles > 0 ? " (+" + frozen.droppedTiles + " dropped)" : "")
                 + ", path="
                 + path
                 + ", iterations="
@@ -1176,38 +1158,38 @@ final class MultiblockConstructionDriver {
                 + ", filledCandidates="
                 + attempt.filledCandidates
                 + ", ignoredUpdates="
-                + world.journal()
+                + attempt.world.journal()
                     .ignoredWorldUpdates());
         // The variant and channel tiers are what the structure was actually asked for, and until now the drawer
         // never named them. It is the same identity string the cache key and every export name are built from.
         debugLines.add("Parameters: " + (parameters == null ? "defaults" : parameters.cacheKey()));
         debugLines.add("Controller: " + entry.implementationClass + " @meta " + entry.registryIndex);
-        String customModels = describeCustomModels(blocks, metadata);
+        String customModels = describeCustomModels(frozen.blocks, frozen.metadata);
         if (!customModels.isEmpty()) debugLines.add("Custom models: " + customModels);
         if (formedState != null && formedState.interesting()) debugLines.add("Formed state: " + formedState);
-        if (coilSlots > 0) {
+        if (frozen.coilSlots > 0) {
             debugLines.add(
-                "Coils: slots=" + coilSlots
+                "Coils: slots=" + frozen.coilSlots
                     + ", state="
                     + (parameters == null ? GtCoilRuntimeState.DEFAULT : parameters.coilRuntime)
                     + ", switched="
-                    + coilLit
+                    + frozen.coilLit
                     + ", offset="
                     + GtHeatingCoilPlan.ACTIVE_METADATA_OFFSET);
         }
-        if (beaconPlan.supported()) {
+        if (frozen.beacons.supported()) {
             debugLines.add(
-                "Beacons: count=" + beaconPlan.size()
+                "Beacons: count=" + frozen.beacons.size()
                     + ", state="
                     + (parameters == null ? BeaconBeamState.DEFAULT : parameters.beaconBeam)
                     + ", covered="
-                    + beaconPlan.blockedCount()
+                    + frozen.beacons.blockedCount()
                     + ", reachable="
-                    + beaconPlan.lightableCount()
+                    + frozen.beacons.lightableCount()
                     + " (reach "
                     + BeaconBeamPlan.BEAM_REACH
                     + " not framed)");
-            for (String note : beaconPlan.describe()) debugLines.add("Beacon note: " + note);
+            for (String note : frozen.beacons.describe()) debugLines.add("Beacon note: " + note);
         }
         if (!fallbackReason.isEmpty()) {
             // Surfaced, not hidden: a survival result is a compatibility fallback and may be incomplete.
@@ -1226,34 +1208,11 @@ final class MultiblockConstructionDriver {
                     + installation.usedCompatibilityAdapter());
             for (String note : installation.notes()) debugLines.add("Effect note: " + note);
         }
+        return debugLines;
+    }
 
-        // Nothing in a stopped machine advances its own animation fields while being drawn, and re-reading
-        // hundreds of GregTech NBT blobs every frame would be ruinous. A running machine restores only the
-        // carriers its effect named, never the structure.
-        SyntheticBlockScene scene = new SyntheticBlockScene(
-            entry.subjectId,
-            minimum,
-            maximum,
-            blocks,
-            metadata,
-            frozen,
-            bounds,
-            debugLines,
-            false,
-            installation == null ? java.util.Collections.<BlockPosition>emptySet() : installation.refreezePositions());
-        // Wrapped, not rebuilt: the scene keeps its own per-frame policy and the beam layer only adds a fixed
-        // clock and a re-freeze. A machine with no beacons, or with the switch off, is handed over untouched.
-        BlockScene renderedScene = scene;
-        if (beaconPlan.supported() && parameters != null && parameters.beaconBeam == BeaconBeamState.ON) {
-            renderedScene = new BeaconBeamScene(scene, beaconPlan, parameters.beaconBeam);
-        }
-        // The rotor layer is deliberately not added here, although the beam layer is. This result is cached and
-        // shared between sessions, and the rotor layer carries session-scoped state — the world whose overlay table
-        // it registered into — because that table is global and keyed by world instance. A cached wrapper would let
-        // a second session mistake the first session's registration for its own and then unregister the first
-        // session's world. It is put on per session instead, in GtMultiblockModule.openSession, so what is returned
-        // and cached here stays safe to share.
-        long buildMillis = (System.nanoTime() - started) / 1_000_000L;
+    private static void logBuiltStructure(GtMultiblockEntry entry, Result result, GtFrozenStructure frozen,
+        WorldMutationJournal journal, MultiblockEffectInstallation installation) {
         WikiShot.LOG.info(
             "GT multiblock built: module={}, subject={}, stage={}, path={}, authoritative={}, fallbackReason={}, "
                 + "blocks={}, tileEntities={}, frozen={}, dropped={}, survivalIterations={}, filledCandidates={}, "
@@ -1263,53 +1222,31 @@ final class MultiblockConstructionDriver {
             GtMultiblockModule.ID,
             entry.subjectId,
             STAGE_PREPARE_SESSION,
-            path,
-            Boolean.valueOf(fallbackReason.isEmpty()),
-            fallbackReason.isEmpty() ? "-" : fallbackReason,
-            blocks.size(),
-            world.placedTileEntities()
-                .size(),
-            frozen.size(),
-            failures,
-            attempt.survivalIterations,
-            attempt.filledCandidates,
-            installation == null ? "-" : effectId(entry),
-            Integer.valueOf(
-                installation == null ? 0
-                    : installation.carriers()
-                        .size()),
-            Integer.valueOf(installation == null ? 0 : installation.hiddenBlocks()),
-            Integer.valueOf(coilSlots),
-            Integer.valueOf(coilLit),
-            world.journal()
-                .blockWrites(),
-            world.journal()
-                .ignoredWorldUpdates(),
-            minimum.x,
-            minimum.y,
-            minimum.z,
-            maximum.x,
-            maximum.y,
-            maximum.z,
-            buildMillis);
-        return new Result(
-            renderedScene,
-            path,
-            fallbackReason,
-            blocks.size(),
-            world.placedTileEntities()
-                .size(),
-            frozen.size(),
-            attempt.survivalIterations,
-            attempt.filledCandidates,
-            installation == null ? "" : effectId(entry),
+            result.constructPath,
+            result.fallbackReason.isEmpty(),
+            result.fallbackReason.isEmpty() ? "-" : result.fallbackReason,
+            result.structureBlocks,
+            result.tileEntities,
+            result.frozenTileEntities,
+            frozen.droppedTiles,
+            result.survivalIterations,
+            result.filledCandidates,
+            installation == null ? "-" : result.runningEffect,
             installation == null ? 0
-                : installation.refreezePositions()
+                : installation.carriers()
                     .size(),
-            installation == null ? 0 : installation.hiddenBlocks(),
-            coilSlots,
-            coilLit,
-            buildMillis);
+            result.hiddenBlocks,
+            result.coilSlots,
+            result.coilLit,
+            journal.blockWrites(),
+            journal.ignoredWorldUpdates(),
+            frozen.minimum.x,
+            frozen.minimum.y,
+            frozen.minimum.z,
+            frozen.maximum.x,
+            frozen.maximum.y,
+            frozen.maximum.z,
+            result.buildMillis);
     }
 
     private static String effectId(GtMultiblockEntry entry) {
@@ -1483,15 +1420,9 @@ final class MultiblockConstructionDriver {
     static long probeFingerprint(World source, GtMultiblockEntry entry, MultiblockStructureParameters parameters) {
         GtMultiblockAccess.Resolved access = GtMultiblockAccess.resolved();
         if (access == null) return 0L;
-        WorldMutationJournal journal = new WorldMutationJournal(MAX_BLOCK_WRITES);
-        MultiblockPreviewWorld world = new MultiblockPreviewWorld(source, journal, PROBE_TILE_ENTITIES);
+        MultiblockPreviewWorld world = newProbeWorld(source, false);
         try {
-            Object controller = placeController(world, entry, access);
-            ItemStack trigger = applyParameters(access, parameters);
-            applyProtocolDefaults(access, entry, trigger);
-            previewHook(access, controller, trigger, true);
-            runPreferredProtocol(access, entry, controller, trigger, world, journal);
-            previewHook(access, controller, trigger, false);
+            buildProbe(world, entry, access, parameters);
             return world.contentFingerprint();
         } catch (RuntimeException | LinkageError failure) {
             WikiShot.LOG.info(
@@ -1522,15 +1453,9 @@ final class MultiblockConstructionDriver {
         GtMultiblockAccess.Resolved access = GtMultiblockAccess.resolved();
         if (access == null) return null;
         if (GtHeatingCoilAccess.resolved() == null) return GtHeatingCoilPlan.empty();
-        WorldMutationJournal journal = new WorldMutationJournal(MAX_BLOCK_WRITES);
-        MultiblockPreviewWorld world = new MultiblockPreviewWorld(source, journal, PROBE_TILE_ENTITIES);
+        MultiblockPreviewWorld world = newProbeWorld(source, false);
         try {
-            Object controller = placeController(world, entry, access);
-            ItemStack trigger = applyParameters(access, parameters);
-            applyProtocolDefaults(access, entry, trigger);
-            previewHook(access, controller, trigger, true);
-            runPreferredProtocol(access, entry, controller, trigger, world, journal);
-            previewHook(access, controller, trigger, false);
+            buildProbe(world, entry, access, parameters);
             Map<BlockPosition, Block> blocks = world.placedBlocks();
             if (blocks.isEmpty()) return null;
             Map<BlockPosition, Integer> metadata = new LinkedHashMap<>();
@@ -1565,15 +1490,9 @@ final class MultiblockConstructionDriver {
         GtMultiblockAccess.Resolved access = GtMultiblockAccess.resolved();
         if (access == null) return null;
         if (VanillaBeaconAccess.resolved() == null) return BeaconBeamPlan.empty();
-        WorldMutationJournal journal = new WorldMutationJournal(MAX_BLOCK_WRITES);
-        MultiblockPreviewWorld world = new MultiblockPreviewWorld(source, journal, PROBE_TILE_ENTITIES, true);
+        MultiblockPreviewWorld world = newProbeWorld(source, true);
         try {
-            Object controller = placeController(world, entry, access);
-            ItemStack trigger = applyParameters(access, parameters);
-            applyProtocolDefaults(access, entry, trigger);
-            previewHook(access, controller, trigger, true);
-            runPreferredProtocol(access, entry, controller, trigger, world, journal);
-            previewHook(access, controller, trigger, false);
+            buildProbe(world, entry, access, parameters);
             Map<BlockPosition, Block> blocks = world.placedBlocks();
             if (blocks.isEmpty()) return null;
             return BeaconBeamAdapter.plan(blocks);
@@ -1604,15 +1523,11 @@ final class MultiblockConstructionDriver {
     static java.util.Set<String> observeChannels(World source, GtMultiblockEntry entry, int triggerStackSize) {
         GtMultiblockAccess.Resolved access = GtMultiblockAccess.resolved();
         if (access == null) return java.util.Collections.emptySet();
-        WorldMutationJournal journal = new WorldMutationJournal(MAX_BLOCK_WRITES);
-        MultiblockPreviewWorld world = new MultiblockPreviewWorld(source, journal, PROBE_TILE_ENTITIES);
+        MultiblockPreviewWorld world = newProbeWorld(source, false);
         try {
             Object controller = placeController(world, entry, access);
             StructureTrigger.Observed observed = StructureTrigger.observing(access.hologramItem(), triggerStackSize);
-            applyProtocolDefaults(access, entry, observed.trigger);
-            previewHook(access, controller, observed.trigger, true);
-            runPreferredProtocol(access, entry, controller, observed.trigger, world, journal);
-            previewHook(access, controller, observed.trigger, false);
+            runProbeProtocol(world, entry, access, controller, observed.trigger);
             return observed.observedChannels();
         } catch (RuntimeException | LinkageError failure) {
             WikiShot.LOG.info(

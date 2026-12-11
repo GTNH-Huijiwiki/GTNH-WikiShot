@@ -3,7 +3,10 @@ package dev.wikishot.client.gui;
 import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 
@@ -14,12 +17,12 @@ import net.minecraft.client.resources.I18n;
 
 import org.lwjgl.input.Keyboard;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
 
 import dev.wikishot.WikiShot;
 import dev.wikishot.client.export.BatchDumpService;
 import dev.wikishot.client.export.BatchExportController;
 import dev.wikishot.client.export.BatchExportJob;
-import dev.wikishot.client.export.ExportResult;
 import dev.wikishot.client.gui.contract.CameraInteractionState;
 import dev.wikishot.client.gui.contract.ExportFormat;
 import dev.wikishot.client.gui.contract.ExportRequest;
@@ -58,6 +61,7 @@ public final class GuiWikiShot extends GuiScreen {
     private final GuiDebugPanel debugPanel;
     private final GuiModuleActionPanel moduleActionPanel;
     private final GuiSubjectParameterPanel subjectParameterPanel;
+    private final Deque<Runnable> pendingExports = new ArrayDeque<>();
     private GuiModuleDropdown moduleDropdown;
     private GuiSubjectBrowser subjectBrowser;
     private GuiPreviewPanel previewPanel;
@@ -85,6 +89,8 @@ public final class GuiWikiShot extends GuiScreen {
     private int lastCameraMouseX;
     private int lastCameraMouseY;
     private boolean debugOpen;
+    private GuiViewport viewport;
+    private boolean fittedViewport;
 
     public GuiWikiShot(RenderModuleRegistry registry) {
         if (registry == null) throw new IllegalArgumentException("Module registry is required");
@@ -97,6 +103,15 @@ public final class GuiWikiShot extends GuiScreen {
         subjectParameterPanel = new GuiSubjectParameterPanel(Minecraft.getMinecraft());
         debugOpen = preferences.debugOpen();
         parameterPanel.setImageFormat(ExportFormat.imageFormat(preferences.imageFormat()));
+        if (preferences.fastStructureWebp() != null)
+            parameterPanel.setFastStructureWebp(preferences.fastStructureWebp());
+    }
+
+    @Override
+    public void setWorldAndResolution(Minecraft minecraft, int guiWidth, int guiHeight) {
+        viewport = GuiViewport.fit(guiWidth, guiHeight, minecraft.displayWidth, minecraft.displayHeight);
+        fittedViewport = viewport.width != guiWidth || viewport.height != guiHeight;
+        super.setWorldAndResolution(minecraft, viewport.width, viewport.height);
     }
 
     @Override
@@ -209,6 +224,28 @@ public final class GuiWikiShot extends GuiScreen {
 
     @Override
     public void drawScreen(int mouseX, int mouseY, float partialTicks) {
+        if (!fittedViewport) {
+            drawContents(mouseX, mouseY, partialTicks);
+            return;
+        }
+        // Minecraft passes the hover point in global GUI units. Clicks, drags and the wheel use this screen's size.
+        int x = viewport.mouseX(Mouse.getX(), mc.displayWidth);
+        int y = viewport.mouseY(Mouse.getY(), mc.displayHeight);
+        GL11.glMatrixMode(GL11.GL_PROJECTION);
+        GL11.glPushMatrix();
+        try {
+            GL11.glLoadIdentity();
+            GL11.glOrtho(0, width, height, 0, 1000, 3000);
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+            drawContents(x, y, partialTicks);
+        } finally {
+            GL11.glMatrixMode(GL11.GL_PROJECTION);
+            GL11.glPopMatrix();
+            GL11.glMatrixMode(GL11.GL_MODELVIEW);
+        }
+    }
+
+    private void drawContents(int mouseX, int mouseY, float partialTicks) {
         drawDefaultBackground();
         drawRect(panelLeft, panelTop, panelRight, panelBottom, 0xE0101010);
         drawRect(panelLeft, panelTop, panelRight, panelTop + HEADER_HEIGHT, 0xFF242424);
@@ -245,6 +282,7 @@ public final class GuiWikiShot extends GuiScreen {
         preferences.observe(module.descriptor().id, subject == null ? "" : subject.id);
         previewController
             .synchronize(module, subject, camera, parameterPanel.output(), parameterPanel.revision(), !cameraDragging);
+        previewController.renderPending();
         previewPanel.draw(previewController);
         parameterPanel.draw();
         if (debugOpen && !batchPanel.isExpanded()) debugPanel.draw(module, subject, camera, previewController);
@@ -280,43 +318,14 @@ public final class GuiWikiShot extends GuiScreen {
         super.drawScreen(mouseX, mouseY, partialTicks);
         List<String> tooltip = tooltip(mouseX, mouseY);
         if (!tooltip.isEmpty()) drawHoveringText(tooltip, mouseX, mouseY, fontRendererObj);
-        previewController.renderPending();
-        if (parameterPanel.consumeEnqueueRequested()) enqueueCurrent(module, subject);
-        if (batchPanel.consumeAddRequested()) enqueueCurrent(module, subject);
-        if (batchPanel.consumeAddFilteredRequested()) enqueueFiltered(module);
-        if (parameterPanel.consumeStructureEnqueueRequested()) {
-            enqueueCurrent(module, subject, ExportFormat.LIGHTNING_SCENE);
-        }
-        if (parameterPanel.consumeExportRequested() && subject != null) {
-            exportNow(module, subject, parameterPanel.imageFormat());
-        }
-        if (parameterPanel.consumeStructureExportRequested() && subject != null) {
-            exportNow(module, subject, ExportFormat.LIGHTNING_SCENE);
-        }
-    }
-
-    private void exportNow(RenderModule module, RenderSubjectDescriptor subject, ExportFormat format) {
-        ExportRequest request = new ExportRequest(
-            module.descriptor().id,
-            subject.id,
-            parameterPanel.camera(),
-            parameterPanel.output(),
-            module.subjectParameters(subject.id)
-                .values(),
-            format);
-        // One click may stand for several files; a failure among them must not be hidden by a later success.
-        String status = "";
-        for (ExportRequest variant : request.variants(module)) {
-            boolean previewed = variant.subjectParameters.equals(request.subjectParameters);
-            ExportResult result = previewController.export(variant, previewed);
-            status = result.message;
-            if (!result.success) break;
-        }
-        parameterPanel.showStatus(status);
+        while (!pendingExports.isEmpty()) pendingExports.removeFirst()
+            .run();
     }
 
     @Override
     protected void actionPerformed(GuiButton button) {
+        RenderModule module = moduleDropdown.selected();
+        if (catalogModule != module) loadCatalog(module);
         if (button.id == BUTTON_MODULE) {
             moduleDropdown.toggle();
         } else if (button.id == BUTTON_QUEUE) {
@@ -334,11 +343,19 @@ public final class GuiWikiShot extends GuiScreen {
             return;
         } else if (handleSubjectParameter(button)) {
             return;
+        } else if (button.id == GuiBatchPanel.BUTTON_ADD) {
+            submitCurrent(module, parameterPanel.imageFormat(), true);
+        } else if (button.id == GuiBatchPanel.BUTTON_ADD_FILTERED) {
+            enqueueFiltered(module);
         } else if (batchPanel.actionPerformed(button)) {
             return;
         } else {
-            parameterPanel.actionPerformed(button);
+            boolean previousFastWebp = parameterPanel.output().fastStructureWebp;
+            ExportFormat export = parameterPanel.actionPerformed(button);
+            if (export != null) submitCurrent(module, export, isShiftKeyDown());
             preferences.setImageFormat(parameterPanel.imageFormat().extension);
+            if (parameterPanel.output().fastStructureWebp != previousFastWebp)
+                preferences.setFastStructureWebp(parameterPanel.output().fastStructureWebp);
         }
     }
 
@@ -448,8 +465,8 @@ public final class GuiWikiShot extends GuiScreen {
         super.handleMouseInput();
         int wheel = Mouse.getEventDWheel();
         if (wheel == 0) return;
-        int mouseX = Mouse.getEventX() * width / mc.displayWidth;
-        int mouseY = height - Mouse.getEventY() * height / mc.displayHeight - 1;
+        int mouseX = viewport.mouseX(Mouse.getEventX(), mc.displayWidth);
+        int mouseY = viewport.mouseY(Mouse.getEventY(), mc.displayHeight);
         if (batchPanel.contains(mouseX, mouseY)) {
             batchPanel.scroll(mouseX, mouseY, wheel);
             return;
@@ -469,6 +486,7 @@ public final class GuiWikiShot extends GuiScreen {
     @Override
     public void onGuiClosed() {
         Keyboard.enableRepeatEvents(false);
+        pendingExports.clear();
         RenderModule module = moduleDropdown == null ? null : moduleDropdown.selected();
         RenderSubjectDescriptor subject = subjectBrowser == null ? null : subjectBrowser.selected();
         if (module != null) preferences.observe(module.descriptor().id, subject == null ? "" : subject.id);
@@ -591,13 +609,10 @@ public final class GuiWikiShot extends GuiScreen {
         return mouseX >= previewLeft && mouseX < previewRight && mouseY >= previewTop && mouseY < previewBottom;
     }
 
-    private void enqueueCurrent(RenderModule module, RenderSubjectDescriptor subject) {
-        enqueueCurrent(module, subject, parameterPanel.imageFormat());
-    }
-
-    private void enqueueCurrent(RenderModule module, RenderSubjectDescriptor subject, ExportFormat format) {
-        if (module == null || subject == null) {
-            batchPanel.showStatus(I18n.format("gui.wikishot.batch.select_subject"));
+    private void submitCurrent(RenderModule module, ExportFormat format, boolean enqueue) {
+        RenderSubjectDescriptor subject = subjectBrowser.selected();
+        if (subject == null) {
+            if (enqueue) batchPanel.showStatus(I18n.format("gui.wikishot.batch.select_subject"));
             return;
         }
         try {
@@ -605,21 +620,33 @@ public final class GuiWikiShot extends GuiScreen {
             ExportRequest request = new ExportRequest(
                 module.descriptor().id,
                 subject.id,
-                parameterPanel.camera(),
-                parameterPanel.output(),
+                parameterPanel.cameraForExport(),
+                parameterPanel.outputForExport(),
                 snapshot.values(),
                 format);
-            for (ExportRequest variant : request.variants(module)) {
+            List<ExportRequest> variants = request.variants(module);
+            if (!enqueue) {
+                pendingExports.addLast(
+                    () -> parameterPanel.showStatus(previewController.export(module, subject, request, variants)));
+                return;
+            }
+            List<BatchExportJob.Entry> planned = new ArrayList<>(variants.size());
+            for (ExportRequest variant : variants) {
                 String queueDisplayName = queueDisplayName(subject, snapshot, variant);
                 if (format == ExportFormat.LIGHTNING_SCENE) queueDisplayName += " · JSON";
-                BatchExportJob job = BatchExportController.INSTANCE
-                    .enqueue(variant, queueDisplayName, BatchExportJob.Source.GUI);
-                batchPanel.showStatus(I18n.format("gui.wikishot.batch.queued", job.id, queueDisplayName));
+                planned.add(new BatchExportJob.Entry(variant, queueDisplayName));
+            }
+            List<BatchExportJob> jobs = BatchExportController.INSTANCE.enqueueAll(planned, BatchExportJob.Source.GUI);
+            if (!jobs.isEmpty()) {
+                BatchExportJob last = jobs.get(jobs.size() - 1);
+                batchPanel.showStatus(I18n.format("gui.wikishot.batch.queued", last.id, last.displayName));
             }
             if (!batchPanel.isExpanded()) batchPanel.toggle();
         } catch (IllegalArgumentException | IllegalStateException failure) {
-            batchPanel.showStatus(failure.getMessage());
-            if (!batchPanel.isExpanded()) batchPanel.toggle();
+            if (enqueue) {
+                batchPanel.showStatus(failure.getMessage());
+                if (!batchPanel.isExpanded()) batchPanel.toggle();
+            } else parameterPanel.showStatus(failure.getMessage());
         }
     }
 
@@ -645,8 +672,8 @@ public final class GuiWikiShot extends GuiScreen {
             BatchDumpService.Result result = BatchDumpService.enqueue(
                 module,
                 subjectBrowser.filteredSnapshot(),
-                parameterPanel.camera(),
-                parameterPanel.output(),
+                parameterPanel.cameraForExport(),
+                parameterPanel.outputForExport(),
                 parameterPanel.imageFormat(),
                 BatchExportJob.Source.GUI);
             batchPanel.showStatus(

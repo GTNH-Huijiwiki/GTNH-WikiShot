@@ -23,10 +23,18 @@ public final class RenderStateGuard implements AutoCloseable {
     private final int packRowLength = GL11.glGetInteger(GL11.GL_PACK_ROW_LENGTH);
     private final int packSkipRows = GL11.glGetInteger(GL11.GL_PACK_SKIP_ROWS);
     private final int packSkipPixels = GL11.glGetInteger(GL11.GL_PACK_SKIP_PIXELS);
+    final boolean openGlEs = GL11.glGetString(GL11.GL_VERSION)
+        .startsWith("OpenGL ES");
+    private final boolean packSwapBytes = !openGlEs && GL11.glGetBoolean(GL11.GL_PACK_SWAP_BYTES);
+    private final boolean rasterizerDiscard = GL11.glIsEnabled(GL30.GL_RASTERIZER_DISCARD);
+    private final boolean framebufferSrgb = !openGlEs && GL11.glIsEnabled(GL30.GL_FRAMEBUFFER_SRGB);
     private final int matrixMode = GL11.glGetInteger(GL11.GL_MATRIX_MODE);
     private final int activeTexture = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
     private final float brightnessX = OpenGlHelper.lastBrightnessX;
     private final float brightnessY = OpenGlHelper.lastBrightnessY;
+    private int renderbuffer;
+    private int pixelUnpackBuffer;
+    private boolean framebufferPrepared;
     private boolean closed;
 
     public RenderStateGuard() {
@@ -40,9 +48,20 @@ public final class RenderStateGuard implements AutoCloseable {
         GL11.glMatrixMode(matrixMode);
     }
 
+    /** Vanilla allocates its colour texture from a null client pointer and binds a depth renderbuffer. */
+    void prepareFramebuffer() {
+        if (!framebufferPrepared) {
+            renderbuffer = GL11.glGetInteger(GL30.GL_RENDERBUFFER_BINDING);
+            pixelUnpackBuffer = GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING);
+            framebufferPrepared = true;
+        }
+        GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, 0);
+    }
+
     void preparePixelReadback() {
         GL15.glBindBuffer(GL21.GL_PIXEL_PACK_BUFFER, 0);
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+        if (!openGlEs) GL11.glPixelStorei(GL11.GL_PACK_SWAP_BYTES, GL11.GL_FALSE);
         GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
         GL11.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, 0);
         GL11.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0);
@@ -57,8 +76,21 @@ public final class RenderStateGuard implements AutoCloseable {
         popMatrix(GL11.GL_MODELVIEW);
         popMatrix(GL11.GL_PROJECTION);
         GL11.glMatrixMode(matrixMode);
+        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
+        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
+        GL30.glBindVertexArray(vertexArray);
         GL11.glPopClientAttrib();
         GL11.glPopAttrib();
+        if (framebufferPrepared) {
+            GL30.glBindRenderbuffer(GL30.GL_RENDERBUFFER, renderbuffer);
+            GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, pixelUnpackBuffer);
+        }
+        // Angelica's attribute stacks do not cover these pixel-store and modern rasterization states.
+        restoreEnable(GL30.GL_RASTERIZER_DISCARD, rasterizerDiscard);
+        if (!openGlEs) {
+            GL11.glPixelStorei(GL11.GL_PACK_SWAP_BYTES, packSwapBytes ? GL11.GL_TRUE : GL11.GL_FALSE);
+            restoreEnable(GL30.GL_FRAMEBUFFER_SRGB, framebufferSrgb);
+        }
         GL11.glPixelStorei(GL11.GL_PACK_ALIGNMENT, packAlignment);
         GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, packRowLength);
         GL11.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, packSkipRows);
@@ -68,11 +100,14 @@ public final class RenderStateGuard implements AutoCloseable {
         GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, arrayBuffer);
         GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, elementArrayBuffer);
         GL20.glUseProgram(program);
-        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-        GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
         OpenGlHelper.setActiveTexture(activeTexture);
         OpenGlHelper.lastBrightnessX = brightnessX;
         OpenGlHelper.lastBrightnessY = brightnessY;
+    }
+
+    private static void restoreEnable(int capability, boolean enabled) {
+        if (enabled) GL11.glEnable(capability);
+        else GL11.glDisable(capability);
     }
 
     private static void pushMatrix(int mode) {

@@ -37,7 +37,7 @@ final class BatchCommandHandler {
             switch (arguments[0].toLowerCase(java.util.Locale.ROOT)) {
                 case "add" -> add(sender, queue, arguments);
                 case "dump" -> dump(sender, arguments);
-                case "export" -> export(sender, arguments);
+                case "export" -> export(sender, queue, arguments);
                 case "list", "status" -> list(sender, queue, arguments);
                 case "remove" -> remove(sender, queue, arguments);
                 case "clear" -> send(
@@ -163,7 +163,7 @@ final class BatchCommandHandler {
     /**
      * The module-agnostic form of {@code dump}: any module's subjects, as pictures, as Lightning scenes, or both.
      */
-    private static void export(ICommandSender sender, String[] arguments) {
+    private static void export(ICommandSender sender, BatchExportController queue, String[] arguments) {
         if (arguments.length < 4) throw new IllegalArgumentException(EXPORT_USAGE);
         RenderModule module = WikiShotModules.registry()
             .find(arguments[1].toLowerCase(java.util.Locale.ROOT));
@@ -180,16 +180,14 @@ final class BatchCommandHandler {
         List<RenderSubjectDescriptor> matches = BatchSubjectSelection
             .select(module.snapshotSubjects().entries, Arrays.copyOfRange(arguments, 3, arguments.length));
         if (matches.isEmpty()) throw new IllegalArgumentException("Batch export matched no subjects");
-        int queued = 0;
-        for (ExportFormat format : formats) {
-            queued += BatchDumpService.enqueue(
-                module,
-                matches,
-                module.defaultCamera(),
-                new OutputSettings(1024, 1024, BackgroundSettings.transparent()),
-                format,
-                BatchExportJob.Source.COMMAND).queued;
-        }
+        int queued = BatchDumpService.enqueueFormats(
+            queue,
+            module,
+            matches,
+            module.defaultCamera(),
+            new OutputSettings(1024, 1024, BackgroundSettings.transparent()),
+            formats,
+            BatchExportJob.Source.COMMAND).queued;
         send(
             sender,
             "WikiShot export queued " + queued

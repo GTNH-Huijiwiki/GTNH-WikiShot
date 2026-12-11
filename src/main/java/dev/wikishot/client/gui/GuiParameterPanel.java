@@ -91,10 +91,6 @@ final class GuiParameterPanel {
     private int top;
     private int right;
     private boolean deleteArmed;
-    private boolean exportRequested;
-    private boolean structureExportRequested;
-    private boolean structureEnqueueRequested;
-    private boolean enqueueRequested;
     private String status = "";
     /**
      * The background whose delete glyph is armed, by identifier.
@@ -292,7 +288,8 @@ final class GuiParameterPanel {
         deletePresetButton.enabled = editable;
         exportButton.enabled = module != null;
         structureButton.enabled = module != null;
-        formatButton.displayString = imageFormat == ExportFormat.WEBP ? "WebP" : "PNG";
+        formatButton.displayString = imageFormat == ExportFormat.PNG ? "PNG"
+            : supportsStructureExport() && output.fastStructureWebp ? I18n.format("gui.wikishot.webp_fast") : "WebP";
         exportButton.displayString = I18n.format("gui.wikishot.export_image", formatButton.displayString);
         sizeButton.displayString = output.width == output.height ? output.width + "²"
             : I18n.format("gui.wikishot.custom");
@@ -338,26 +335,36 @@ final class GuiParameterPanel {
                 return true;
             }
         }
-        boolean handled = azimuthField.textboxKeyTyped(character, keyCode);
-        handled |= elevationField.textboxKeyTyped(character, keyCode);
-        handled |= scaleField.textboxKeyTyped(character, keyCode);
-        handled |= presetNameField.textboxKeyTyped(character, keyCode);
-        handled |= widthField.textboxKeyTyped(character, keyCode);
-        handled |= heightField.textboxKeyTyped(character, keyCode);
-        handled |= colorField.textboxKeyTyped(character, keyCode);
-        if (handled) {
-            applyCameraInput();
-            applySizeInput();
+        boolean cameraEdited = azimuthField.textboxKeyTyped(character, keyCode)
+            || elevationField.textboxKeyTyped(character, keyCode)
+            || scaleField.textboxKeyTyped(character, keyCode);
+        boolean sizeEdited = widthField.textboxKeyTyped(character, keyCode)
+            || heightField.textboxKeyTyped(character, keyCode);
+        if (cameraEdited || sizeEdited) {
+            try {
+                CameraInteractionState nextCamera = cameraEdited ? cameraForExport() : camera;
+                OutputSettings nextOutput = sizeEdited ? outputForExport() : output;
+                if (nextCamera != camera || nextOutput != output) {
+                    camera = nextCamera;
+                    output = nextOutput;
+                    changedWithoutFieldSync();
+                }
+                status = "";
+            } catch (IllegalArgumentException invalidDraft) {
+                status = invalidDraft.getMessage();
+            }
+            return true;
         }
-        return handled;
+        return presetNameField.textboxKeyTyped(character, keyCode) || colorField.textboxKeyTyped(character, keyCode);
     }
 
-    void actionPerformed(GuiButton button) {
+    /** Applies the control and returns the selected format when the user clicks an export button. */
+    ExportFormat actionPerformed(GuiButton button) {
         status = "";
         if (button.id != BUTTON_DELETE_PRESET) deleteArmed = false;
         if (button.id >= BUTTON_QUICK_VIEW_FIRST && button.id < BUTTON_QUICK_VIEW_FIRST + quickViewButtons.length) {
             applyQuickView(button.id - BUTTON_QUICK_VIEW_FIRST);
-            return;
+            return null;
         }
         switch (button.id) {
             case BUTTON_AUTO_FIT -> autoFit();
@@ -367,16 +374,17 @@ final class GuiParameterPanel {
             case BUTTON_DELETE_PRESET -> deletePreset();
             case BUTTON_SIZE -> cycleSize();
             case BUTTON_EXPORT -> {
-                if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
-                    enqueueRequested = true;
-                } else exportRequested = true;
+                return imageFormat;
             }
-            case BUTTON_IMAGE_FORMAT -> imageFormat = imageFormat == ExportFormat.PNG ? ExportFormat.WEBP
-                : ExportFormat.PNG;
+            case BUTTON_IMAGE_FORMAT -> {
+                if (supportsStructureExport()
+                    && (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT))) {
+                    output = output.withFastStructureWebp(!output.fastStructureWebp);
+                    imageFormat = ExportFormat.WEBP;
+                } else imageFormat = imageFormat == ExportFormat.PNG ? ExportFormat.WEBP : ExportFormat.PNG;
+            }
             case BUTTON_EXPORT_STRUCTURE -> {
-                if (Keyboard.isKeyDown(Keyboard.KEY_LSHIFT) || Keyboard.isKeyDown(Keyboard.KEY_RSHIFT)) {
-                    structureEnqueueRequested = true;
-                } else structureExportRequested = true;
+                return ExportFormat.LIGHTNING_SCENE;
             }
             case BUTTON_PRESET -> {
                 // Only one dropdown can be open, and closing the background list cancels a pending deletion.
@@ -389,9 +397,10 @@ final class GuiParameterPanel {
                 backgroundDropdown.toggle();
             }
             default -> {
-                return;
+                return null;
             }
         }
+        return null;
     }
 
     boolean selectExpandedPreset(int mouseX, int mouseY) {
@@ -490,7 +499,7 @@ final class GuiParameterPanel {
 
     /** Publishes a new background. Only the background changes; the size and the camera keep their values. */
     private void applyBackground(BackgroundSettings background, String statusKey, String statusArgument) {
-        OutputSettings parsed = new OutputSettings(output.width, output.height, background);
+        OutputSettings parsed = new OutputSettings(output.width, output.height, background, output.fastStructureWebp);
         boolean changed = !sameOutput(output, parsed);
         output = parsed;
         syncBackgroundFields();
@@ -573,7 +582,8 @@ final class GuiParameterPanel {
         output = new OutputSettings(
             output.width,
             output.height,
-            GuiBackgroundDropdown.BuiltIn.TRANSPARENT.background());
+            GuiBackgroundDropdown.BuiltIn.TRANSPARENT.background(),
+            output.fastStructureWebp);
         syncBackgroundFields();
         changedWithoutFieldSync();
         status = I18n.format("gui.wikishot.background.reverted", preset.name);
@@ -582,7 +592,7 @@ final class GuiParameterPanel {
     void rotate(int deltaX, int deltaY) {
         setCamera(
             copyCamera(
-                normalize(camera.azimuth + deltaX * 0.55F),
+                GuiExportInputs.normalize(camera.azimuth + deltaX * 0.55F),
                 clamp(camera.elevation - deltaY * 0.45F, -85.0F, 85.0F),
                 camera.orthographicScale,
                 camera.targetOffsetX,
@@ -632,24 +642,6 @@ final class GuiParameterPanel {
         return revision;
     }
 
-    boolean consumeExportRequested() {
-        boolean requested = exportRequested;
-        exportRequested = false;
-        return requested;
-    }
-
-    boolean consumeStructureExportRequested() {
-        boolean requested = structureExportRequested;
-        structureExportRequested = false;
-        return requested;
-    }
-
-    boolean consumeStructureEnqueueRequested() {
-        boolean requested = structureEnqueueRequested;
-        structureEnqueueRequested = false;
-        return requested;
-    }
-
     /** What the picture export, queue and filtered batch actions write. */
     ExportFormat imageFormat() {
         return imageFormat;
@@ -659,14 +651,12 @@ final class GuiParameterPanel {
         imageFormat = value != null && value.isImage() ? value : ExportFormat.PNG;
     }
 
-    private boolean supportsStructureExport() {
-        return module != null && module.supportsStructureExport();
+    void setFastStructureWebp(boolean fast) {
+        output = output.withFastStructureWebp(fast);
     }
 
-    boolean consumeEnqueueRequested() {
-        boolean requested = enqueueRequested;
-        enqueueRequested = false;
-        return requested;
+    private boolean supportsStructureExport() {
+        return module != null && module.supportsStructureExport();
     }
 
     void showStatus(String message) {
@@ -675,6 +665,15 @@ final class GuiParameterPanel {
 
     String tooltip(int mouseX, int mouseY) {
         if (module == null) return "";
+        if (supportsStructureExport() && formatButton.visible
+            && contains(
+                mouseX,
+                mouseY,
+                formatButton.xPosition,
+                formatButton.yPosition,
+                formatButton.xPosition + formatButton.width,
+                formatButton.yPosition + formatButton.height))
+            return I18n.format("gui.wikishot.webp_speed_hint");
         if (contains(
             mouseX,
             mouseY,
@@ -729,47 +728,12 @@ final class GuiParameterPanel {
         return field;
     }
 
-    private void applyCameraInput() {
-        try {
-            float azimuth = Float.parseFloat(azimuthField.getText());
-            float elevation = Float.parseFloat(elevationField.getText());
-            double scale = Double.parseDouble(scaleField.getText());
-            if (elevation > -89.0F && elevation < 89.0F && scale >= 0.05D && scale <= 20.0D) {
-                CameraInteractionState parsed = copyCamera(
-                    normalize(azimuth),
-                    elevation,
-                    scale,
-                    camera.targetOffsetX,
-                    camera.targetOffsetY,
-                    camera.targetOffsetZ,
-                    camera.screenOffsetX,
-                    camera.screenOffsetY);
-                if (!sameCamera(camera, parsed)) {
-                    camera = parsed;
-                    changedWithoutFieldSync();
-                }
-            }
-        } catch (NumberFormatException ignored) {}
+    CameraInteractionState cameraForExport() {
+        return GuiExportInputs.camera(camera, azimuthField.getText(), elevationField.getText(), scaleField.getText());
     }
 
-    /**
-     * Applies the width and height fields.
-     *
-     * <p>
-     * This used to share one try block with the colour field, which silently tied the size to the colour being valid.
-     * The two are independent now, and the colour only changes on Enter.
-     * </p>
-     */
-    private void applySizeInput() {
-        try {
-            int width = Integer.parseInt(widthField.getText());
-            int height = Integer.parseInt(heightField.getText());
-            OutputSettings parsed = new OutputSettings(width, height, output.background);
-            if (!sameOutput(output, parsed)) {
-                output = parsed;
-                changedWithoutFieldSync();
-            }
-        } catch (IllegalArgumentException ignored) {}
+    OutputSettings outputForExport() {
+        return GuiExportInputs.output(output, widthField.getText(), heightField.getText());
     }
 
     private void autoFit() {
@@ -806,7 +770,8 @@ final class GuiParameterPanel {
     private void savePreset() {
         if (module == null) return;
         try {
-            CameraPreset saved = presetStore.create(module.descriptor().id, presetNameField.getText(), camera);
+            CameraPreset saved = presetStore
+                .create(module.descriptor().id, presetNameField.getText(), cameraForExport());
             reloadPresets(saved.id);
             presetNameField.setText(saved.name);
             status = I18n.format("gui.wikishot.preset_saved", saved.name);
@@ -820,7 +785,7 @@ final class GuiParameterPanel {
         CameraPreset selected = presetDropdown.selected();
         if (selected == null || !selected.isEditable()) return;
         try {
-            CameraPreset updated = presetStore.update(selected, presetNameField.getText(), camera);
+            CameraPreset updated = presetStore.update(selected, presetNameField.getText(), cameraForExport());
             reloadPresets(updated.id);
             presetNameField.setText(updated.name);
             status = I18n.format("gui.wikishot.preset_updated", updated.name);
@@ -859,13 +824,16 @@ final class GuiParameterPanel {
                 break;
             }
         }
-        output = new OutputSettings(next, next, output.background);
+        output = new OutputSettings(next, next, output.background, output.fastStructureWebp);
         syncFields();
         changedWithoutFieldSync();
     }
 
     private void setCamera(CameraInteractionState value) {
-        if (sameCamera(camera, value)) return;
+        if (sameCamera(camera, value)) {
+            syncCameraFields();
+            return;
+        }
         camera = value;
         syncCameraFields();
         changedWithoutFieldSync();
@@ -938,20 +906,9 @@ final class GuiParameterPanel {
     }
 
     private void syncCameraFields() {
-        azimuthField.setText(decimal(camera.azimuth));
-        elevationField.setText(decimal(camera.elevation));
-        scaleField.setText(String.format(Locale.ROOT, "%.2f", camera.orthographicScale));
-    }
-
-    private static String decimal(float value) {
-        return value == (int) value ? Integer.toString((int) value) : String.format(Locale.ROOT, "%.1f", value);
-    }
-
-    private static float normalize(float value) {
-        float normalized = value % 360.0F;
-        if (normalized > 180.0F) normalized -= 360.0F;
-        if (normalized <= -180.0F) normalized += 360.0F;
-        return normalized;
+        azimuthField.setText(GuiExportInputs.angleText(camera.azimuth));
+        elevationField.setText(GuiExportInputs.elevationText(camera.elevation));
+        scaleField.setText(GuiExportInputs.scaleText(camera.orthographicScale));
     }
 
     private static float clamp(float value, float minimum, float maximum) {
