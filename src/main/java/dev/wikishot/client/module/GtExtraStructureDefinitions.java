@@ -34,6 +34,7 @@ final class GtExtraStructureDefinitions {
         List<OtherMultiblockDefinition> all = new ArrayList<>();
         all.add(new CharcoalPit());
         all.add(new LongDistancePipeline());
+        all.add(new CleanroomShowcase());
         return Collections.unmodifiableList(all);
     }
 
@@ -240,6 +241,130 @@ final class GtExtraStructureDefinitions {
             placeMachine(world, slot, origin.x, origin.y, origin.z, ForgeDirection.EAST);
             placeMachine(world, slot, origin.x + run + 1, origin.y, origin.z, ForgeDirection.WEST);
             debugLines.add("Long distance pipeline: " + (item ? "item" : "fluid") + ", " + run + " pipe blocks");
+        }
+    }
+
+    /**
+     * Cleanroom for the body text: a 9x7x6 room of plascrete with filter casings in the ceiling, the controller in the
+     * middle of the top layer, an energy hatch and a maintenance hatch in the south wall, glass windows, and a
+     * machine standing inside.
+     */
+    private static final class CleanroomShowcase implements OtherMultiblockDefinition {
+
+        private static final int CONTROLLER_SLOT = 1172;
+        private static final int ENERGY_HATCH_HV_SLOT = 43;
+        private static final int MAINTENANCE_HATCH_SLOT = 90;
+        private static final int ASSEMBLER_HV_SLOT = 213;
+
+        private static void replaceBlock(World world, int x, int y, int z, Block block, int meta) {
+            if (block != null) world.setBlock(x, y, z, block, meta, PLACE_FLAGS);
+        }
+
+        @Override
+        public String subjectId() {
+            return "gregtech/cleanroom_showcase";
+        }
+
+        @Override
+        public String modId() {
+            return "gregtech";
+        }
+
+        @Override
+        public String englishName() {
+            return "Cleanroom with optional blocks";
+        }
+
+        @Override
+        public String chineseName() {
+            return "超净间（含可选方块）";
+        }
+
+        @Override
+        public String implementationClass() {
+            return "gregtech.common.tileentities.machines.multi.MTECleanroom";
+        }
+
+        @Override
+        public List<String> searchAliases() {
+            return Arrays.asList("cleanroom", "超净间");
+        }
+
+        @Override
+        public List<String> tags() {
+            return Arrays.asList("gregtech", "cleanroom", "structure");
+        }
+
+        @Override
+        public boolean isAvailable() {
+            return GtMultiblockAccess.resolved() != null;
+        }
+
+        @Override
+        public List<SubjectParameter> parameters() {
+            return Collections.emptyList();
+        }
+
+        @Override
+        public void build(World world, BlockPosition origin, Map<String, String> parameterValues,
+            List<String> debugLines) {
+            Block plascrete = GameRegistry.findBlock("gregtech", "gt.blockreinforced");
+            Block filter = GameRegistry.findBlock("gregtech", "gt.blockcasings3");
+            Block glass = GameRegistry.findBlock("bartworks", "BW_GlasBlocks");
+            Block ethereal = GameRegistry.findBlock("ExtraUtilities", "etherealglass");
+            Block warded = GameRegistry.findBlock("Thaumcraft", "blockCosmeticOpaque");
+            Block elevator = GameRegistry.findBlock("OpenBlocks", "elevator");
+            Block anchor = GameRegistry.findBlock("EnderIO", "blockTravelAnchor");
+            if (plascrete == null || filter == null) throw new IllegalStateException("Missing cleanroom blocks");
+            int ox = origin.x;
+            int oy = origin.y;
+            int oz = origin.z;
+            for (int dx = -4; dx <= 4; dx++) {
+                for (int dz = -3; dz <= 3; dz++) {
+                    for (int dy = 0; dy <= 5; dy++) {
+                        boolean wall = Math.abs(dx) == 4 || Math.abs(dz) == 3 || dy == 0 || dy == 5;
+                        if (!wall) continue;
+                        Block block = plascrete;
+                        int meta = 2;
+                        if (dy == 5 && Math.abs(dx) < 4 && Math.abs(dz) < 3) {
+                            block = filter;
+                            meta = 11;
+                        }
+                        world.setBlock(ox + dx, oy + dy, oz + dz, block, meta, PLACE_FLAGS);
+                    }
+                }
+            }
+            // Replacement blocks the cleanroom accepts, kept to what a player would build: a row of windows on the
+            // south wall (ineffable glass left, borosilicate right), a window band on the east wall, hatches in
+            // the bottom row, and the elevator and travel anchor, which only work as floor blocks, side by side in
+            // the floor's edge row.
+            for (int dx = -3; dx <= -1; dx++) {
+                replaceBlock(world, ox + dx, oy + 2, oz + 3, ethereal, 0);
+                replaceBlock(world, ox + dx, oy + 3, oz + 3, ethereal, 0);
+            }
+            for (int dx = 1; dx <= 3; dx++) {
+                replaceBlock(world, ox + dx, oy + 2, oz + 3, glass, 4);
+                replaceBlock(world, ox + dx, oy + 3, oz + 3, glass, 4);
+            }
+            for (int dz = -1; dz <= 1; dz++) {
+                replaceBlock(world, ox + 4, oy + 2, oz + dz, warded, 2);
+                replaceBlock(world, ox + 4, oy + 3, oz + dz, warded, 2);
+            }
+            replaceBlock(world, ox + 2, oy, oz + 3, elevator, 0);
+            replaceBlock(world, ox + 3, oy, oz + 3, anchor, 0);
+            world.setBlock(ox - 3, oy + 1, oz + 3, Blocks.air, 0, PLACE_FLAGS);
+            world.setBlock(ox - 2, oy + 1, oz + 3, Blocks.air, 0, PLACE_FLAGS);
+            placeMachine(world, ENERGY_HATCH_HV_SLOT, ox - 3, oy + 1, oz + 3, ForgeDirection.SOUTH);
+            placeMachine(world, MAINTENANCE_HATCH_SLOT, ox - 2, oy + 1, oz + 3, ForgeDirection.SOUTH);
+            // A machine inside, on the floor.
+            placeMachine(world, ASSEMBLER_HV_SLOT, ox - 2, oy + 1, oz - 1, ForgeDirection.SOUTH);
+            // The controller replaces the middle filter casing of the ceiling; a stone block carries it while it is
+            // placed.
+            world.setBlock(ox, oy + 5, oz, Blocks.air, 0, PLACE_FLAGS);
+            world.setBlock(ox, oy + 4, oz, Blocks.stone, 0, PLACE_FLAGS);
+            placeMachine(world, CONTROLLER_SLOT, ox, oy + 5, oz, ForgeDirection.UP);
+            world.setBlock(ox, oy + 4, oz, Blocks.air, 0, PLACE_FLAGS);
+            debugLines.add("Cleanroom showcase: 9x7x6, controller slot " + CONTROLLER_SLOT);
         }
     }
 }

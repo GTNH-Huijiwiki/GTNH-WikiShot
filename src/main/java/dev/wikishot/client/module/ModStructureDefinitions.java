@@ -16,6 +16,9 @@ import net.minecraft.tileentity.TileEntity;
 import net.minecraft.util.ChunkCoordinates;
 import net.minecraft.world.World;
 import net.minecraftforge.common.util.ForgeDirection;
+import net.minecraftforge.fluids.FluidRegistry;
+import net.minecraftforge.fluids.FluidStack;
+import net.minecraftforge.fluids.IFluidHandler;
 
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.registry.GameRegistry;
@@ -59,6 +62,7 @@ final class ModStructureDefinitions {
         private final String[] requiredBlocks;
         private final Builder builder;
         private Builder running;
+        private Builder runningLargest;
         private Builder largest;
         private String choiceParameter;
         private String[] choiceIds;
@@ -134,6 +138,12 @@ final class ModStructureDefinitions {
             return this;
         }
 
+        /** The powered-on picture of the largest size, when it differs from the smallest one's. */
+        Def withRunningLargest(Builder runningLargestBuilder) {
+            this.runningLargest = runningLargestBuilder;
+            return this;
+        }
+
         /** Adds the largest size the mod's own check accepts; the default build is then the smallest. */
         Def withLargest(Builder largestBuilder) {
             this.largest = largestBuilder;
@@ -197,8 +207,10 @@ final class ModStructureDefinitions {
                     }
                     if (wanted == null) base = choiceBuilders[0];
                 }
-                Builder chosen = running != null && STATE_RUNNING.equals(parameterValues.get(PARAM_STATE)) ? running
-                    : largest != null && SIZE_MAX.equals(parameterValues.get(PARAM_SIZE)) ? largest : base;
+                boolean wantsMax = largest != null && SIZE_MAX.equals(parameterValues.get(PARAM_SIZE));
+                boolean wantsRunning = running != null && STATE_RUNNING.equals(parameterValues.get(PARAM_STATE));
+                Builder chosen = wantsRunning ? (wantsMax && runningLargest != null ? runningLargest : running)
+                    : wantsMax ? largest : base;
                 chosen.build(world, origin.x, origin.y, origin.z, debugLines);
             } catch (Exception failure) {
                 Throwable cause = failure instanceof InvocationTargetException && failure.getCause() != null
@@ -561,6 +573,29 @@ final class ModStructureDefinitions {
         }
     }
 
+    /**
+     * The largest crafting cluster: a full 17x17x17 cube (CraftingCPUCalculator allows 16 blocks between extremes). The
+     * preview world holds at most 4096 tile entities, so the core of the cube is left empty; from outside the cluster
+     * looks the same.
+     */
+    private static void placeCraftingCube(World w, int x, int y, int z, int meta) {
+        String ae = "appliedenergistics2:";
+        Block storage = require(ae + "tile.BlockCraftingStorage");
+        Block unit = require(ae + "tile.BlockCraftingUnit");
+        Block monitor = require(ae + "tile.BlockCraftingMonitor");
+        for (int dx = 0; dx < 17; dx++) {
+            for (int dy = 0; dy < 17; dy++) {
+                for (int dz = 0; dz < 17; dz++) {
+                    boolean shell = dx == 0 || dy == 0 || dz == 0 || dx == 16 || dy == 16 || dz == 16;
+                    boolean core = dx >= 3 && dx <= 13 && dy >= 3 && dy <= 13 && dz >= 3 && dz <= 13;
+                    if (core) continue;
+                    set(w, x + dx - 8, y + dy, z + dz - 8, shell ? storage : unit, meta);
+                }
+            }
+        }
+        set(w, x, y + 8, z - 8, monitor, meta);
+    }
+
     private static void addAe2(List<OtherMultiblockDefinition> all) {
         String ae = "appliedenergistics2:";
         all.add(
@@ -590,38 +625,11 @@ final class ModStructureDefinitions {
                     set(w, x, y, z - 1, require(ae + "tile.BlockCraftingMonitor"), 0);
                 }).withRunning((w, x, y, z, d) -> {
                     // Block data bit 8 is the formed flag and bit 4 the powered flag of a crafting block.
-                    Block storage = require(ae + "tile.BlockCraftingStorage");
-                    Block unit = require(ae + "tile.BlockCraftingUnit");
-                    for (int dx = 0; dx < 3; dx++) {
-                        for (int dy = 0; dy < 3; dy++) {
-                            for (int dz = 0; dz < 3; dz++) {
-                                boolean center = dx == 1 && dy == 1 && dz == 1;
-                                set(w, x + dx, y + dy, z + dz, center ? unit : storage, 12);
-                            }
-                        }
-                    }
-                    set(w, x + 1, y + 1, z, require(ae + "tile.BlockCraftingMonitor"), 12);
+                    set(w, x, y, z, require(ae + "tile.BlockCraftingStorage"), 12);
+                    set(w, x, y, z - 1, require(ae + "tile.BlockCraftingMonitor"), 12);
                 })
-                    .withLargest((w, x, y, z, d) -> {
-                        // Largest cluster: a full 17x17x17 cube (CraftingCPUCalculator allows 16 blocks between
-                        // extremes).
-                        Block storage = require(ae + "tile.BlockCraftingStorage");
-                        Block unit = require(ae + "tile.BlockCraftingUnit");
-                        Block monitor = require(ae + "tile.BlockCraftingMonitor");
-                        for (int dx = 0; dx < 17; dx++) {
-                            for (int dy = 0; dy < 17; dy++) {
-                                for (int dz = 0; dz < 17; dz++) {
-                                    boolean shell = dx == 0 || dy == 0 || dz == 0 || dx == 16 || dy == 16 || dz == 16;
-                                    // The preview world holds at most 4096 tile entities, so the core of the cube is
-                                    // left empty; from outside the cluster looks the same.
-                                    boolean core = dx >= 3 && dx <= 13 && dy >= 3 && dy <= 13 && dz >= 3 && dz <= 13;
-                                    if (core) continue;
-                                    set(w, x + dx - 8, y + dy, z + dz - 8, shell ? storage : unit, 0);
-                                }
-                            }
-                        }
-                        set(w, x, y + 8, z - 8, monitor, 0);
-                    }));
+                    .withRunningLargest((w, x, y, z, d) -> placeCraftingCube(w, x, y, z, 12))
+                    .withLargest((w, x, y, z, d) -> placeCraftingCube(w, x, y, z, 0)));
         all.add(
             new Def(
                 "ae2/controller",
@@ -632,7 +640,8 @@ final class ModStructureDefinitions {
                 Arrays.asList("controller", "ME控制器"),
                 new String[] { ae + "tile.BlockController" },
                 (w, x, y, z, d) -> set(w, x, y, z, require(ae + "tile.BlockController"), 0))
-                    .withRunning((w, x, y, z, d) -> placeController(w, x, y, z, 1))
+                    .withRunning((w, x, y, z, d) -> set(w, x, y, z, require(ae + "tile.BlockController"), 1))
+                    .withRunningLargest((w, x, y, z, d) -> placeController(w, x, y, z, 1))
                     .withLargest((w, x, y, z, d) -> placeController(w, x, y, z, 0)));
     }
 
@@ -653,6 +662,18 @@ final class ModStructureDefinitions {
                 new String[] { "TConstruct:Smeltery" },
                 (w, x, y, z, d) -> placeSmeltery(w, x, y, z, d, 1))
                     .withLargest((w, x, y, z, d) -> placeSmeltery(w, x, y, z, d, 4)));
+
+        // A smeltery for the body text of the page: the usual 5x5 base with every part the page names.
+        all.add(
+            new Def(
+                "tconstruct/smeltery_showcase",
+                "TConstruct",
+                "Smeltery with casting equipment",
+                "冶炼炉（含浇铸设施）",
+                "tconstruct.smeltery.logic.SmelteryLogic",
+                Arrays.asList("smeltery", "冶炼炉", "smeltery casting"),
+                new String[] { "TConstruct:Smeltery" },
+                (w, x, y, z, d) -> placeSmeltery(w, x, y, z, d, 2, 4, true)));
 
         // AE2 spatial tower (schematic): four columns of spatial pylons at the corners of a rectangle, and one spatial
         // IO port. The columns' outermost blocks span the cuboid, and the space inside it, one block in, is exchanged.
@@ -874,24 +895,76 @@ final class ModStructureDefinitions {
      * high, a brick floor and the controller in the front wall.
      */
     private static void placeSmeltery(World w, int x, int y, int z, List<String> d, int half) {
+        placeSmeltery(w, x, y, z, d, half, 3, false);
+    }
+
+    /**
+     * A smeltery whose outer wall is {@code 2 * half + 1} blocks wide and {@code layers} high on a floor. The
+     * controller
+     * is in the south wall, facing the viewer, a lava tank is in the west wall and a drain in the east wall, as the
+     * smeltery's own check needs at least a controller and a lava tank on its first level. With {@code showcase} the
+     * wall gets more tanks, and a faucet over a casting table and a casting basin stand outside the drain.
+     */
+    private static void placeSmeltery(World w, int x, int y, int z, List<String> d, int half, int layers,
+        boolean showcase) {
         Block smeltery = require("TConstruct:Smeltery");
+        Block tank = require("TConstruct:LavaTank");
         for (int dx = -half; dx <= half; dx++) {
             for (int dz = -half; dz <= half; dz++) {
                 set(w, x + dx, y - 1, z + dz, smeltery, 2);
                 if (Math.abs(dx) != half && Math.abs(dz) != half) continue;
-                for (int dy = 0; dy < 3; dy++) {
+                for (int dy = 0; dy < layers; dy++) {
                     set(w, x + dx, y + dy, z + dz, smeltery, 2);
                 }
             }
         }
-        set(w, x, y, z - half, smeltery, 0);
-        TileEntity controller = w.getTileEntity(x, y, z - half);
-        if (controller != null) {
-            try {
-                callMethod(controller, "setDirection", 2);
-            } catch (Exception ignored) {
-                d.add("Smeltery controller facing not set");
+        // The viewer sees the south and east faces. A one-wide smeltery has only one non-corner block per wall, so
+        // the controller takes the south wall, the lava tank the east wall and the drain the west wall; wider ones put
+        // the tanks beside the controller and the drain in the east wall.
+        set(w, x, y, z + half, smeltery, 0);
+        setFacing(w, x, y, z + half, 3, d);
+        if (half == 1) {
+            placeTank(w, x + half, y, z, tank);
+            set(w, x - half, y, z, smeltery, 1);
+            setFacing(w, x - half, y, z, 4, d);
+        } else {
+            placeTank(w, x - 1, y, z + half, tank);
+            placeTank(w, x + 1, y, z + half, tank);
+            set(w, x + half, y, z, smeltery, 1);
+            setFacing(w, x + half, y, z, 5, d);
+            if (showcase) {
+                placeTank(w, x - 1, y + 1, z + half, tank);
+                placeTank(w, x + 1, y + 1, z + half, tank);
             }
+        }
+        if (showcase) {
+            Block seared = require("TConstruct:SearedBlock");
+            // Faucet on the drain, with a casting table under it and casting basins beside it.
+            set(w, x + half + 1, y, z, seared, 1);
+            setFacing(w, x + half + 1, y, z, 5, d);
+            set(w, x + half + 1, y - 1, z, seared, 0);
+            set(w, x + half + 1, y - 1, z + 2, seared, 2);
+            set(w, x + half + 1, y - 1, z - 2, seared, 2);
+        }
+    }
+
+    /** Places a lava tank and fills it with lava, which is what a smeltery tank holds as fuel. */
+    private static void placeTank(World w, int x, int y, int z, Block tank) {
+        set(w, x, y, z, tank, 0);
+        TileEntity tile = w.getTileEntity(x, y, z);
+        if (tile instanceof IFluidHandler) {
+            ((IFluidHandler) tile).fill(ForgeDirection.UNKNOWN, new FluidStack(FluidRegistry.LAVA, 4000), true);
+        }
+    }
+
+    /** Writes the facing a block's tile keeps in a field called {@code direction}: 2 north, 3 south, 4 west, 5 east. */
+    private static void setFacing(World w, int x, int y, int z, int side, List<String> d) {
+        TileEntity tile = w.getTileEntity(x, y, z);
+        if (tile == null) return;
+        try {
+            setField(tile, "direction", (byte) side);
+        } catch (Exception failure) {
+            d.add("Facing not set at " + x + "," + y + "," + z + ": " + failure);
         }
     }
 
