@@ -193,6 +193,24 @@ final class BloodMagicMultiblockDefinitions {
                 }
                 world.setBlock(origin.x, origin.y, origin.z, masterStone, 0, PLACE_FLAGS);
                 debugLines.add("Ritual " + key + ": " + components.size() + " ritual stones");
+                if ("ARC003Enchant".equals(key)) {
+                    // The ritual's own checks need more than runes: a Blood Altar directly above the stone holds the
+                    // item, and a pedestal on each of the four dark stones three blocks away holds the books
+                    // (RitualEffectEnchant: altar at +1 y, PEDESTAL_LOCATIONS = (+-3, +1, 0) and (0, +1, +-3)).
+                    world.setBlock(origin.x, origin.y + 1, origin.z, requireBlock("Altar"), 0, PLACE_FLAGS);
+                    Block pedestal = requireBlock("blockPedestal");
+                    int[][] pedestals = { { 3, 0 }, { -3, 0 }, { 0, 3 }, { 0, -3 } };
+                    for (int[] offset : pedestals) {
+                        world.setBlock(
+                            origin.x + offset[0],
+                            origin.y + 1,
+                            origin.z + offset[1],
+                            pedestal,
+                            0,
+                            PLACE_FLAGS);
+                    }
+                    debugLines.add("Ritual " + key + ": altar and four pedestals added");
+                }
             } catch (ReflectiveOperationException failure) {
                 throw new IllegalStateException("Cannot read the structure of ritual " + key, failure);
             }

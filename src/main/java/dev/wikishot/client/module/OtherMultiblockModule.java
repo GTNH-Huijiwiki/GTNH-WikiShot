@@ -210,6 +210,12 @@ public final class OtherMultiblockModule implements RenderModule {
     }
 
     @Override
+    public boolean showsRunning(String subjectId, Map<String, String> parameterOverrides) {
+        OtherMultiblockDefinition definition = definitionsById.get(subjectId);
+        return definition != null && definition.showsRunning(parameterOverrides);
+    }
+
+    @Override
     public boolean supportsStructureExport() {
         return true;
     }
@@ -262,6 +268,8 @@ public final class OtherMultiblockModule implements RenderModule {
         all.addAll(ThaumcraftMultiblockDefinitions.createAll());
         all.addAll(SgCraftMultiblockDefinitions.createAll());
         all.addAll(BloodMagicMultiblockDefinitions.createAll());
+        all.addAll(GtExtraStructureDefinitions.createAll());
+        all.addAll(ModStructureDefinitions.createAll());
         return Collections.unmodifiableList(all);
     }
 

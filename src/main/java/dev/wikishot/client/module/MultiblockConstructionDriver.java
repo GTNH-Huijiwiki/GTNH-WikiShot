@@ -384,7 +384,19 @@ final class MultiblockConstructionDriver {
         }
     }
 
+    /**
+     * Machines whose survivalConstruct was measured to ignore the trigger's stack size, so only {@code construct} can
+     * build their size variants (the TecTech quantum computer's rack slices are one).
+     */
+    private static final java.util.Set<String> CONSTRUCT_ONLY = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    static void setConstructOnly(String subjectId, boolean constructOnly) {
+        if (constructOnly) CONSTRUCT_ONLY.add(subjectId);
+        else CONSTRUCT_ONLY.remove(subjectId);
+    }
+
     private static boolean usesNeiSurvivalProtocol(GtMultiblockAccess.Resolved access, GtMultiblockEntry entry) {
+        if (CONSTRUCT_ONLY.contains(entry.subjectId)) return false;
         Object prototype = entry.prototype(access);
         return prototype != null && access.isSurvivalConstructable(prototype) && access.hasNeiCreativeItemSource();
     }

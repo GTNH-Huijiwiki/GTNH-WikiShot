@@ -198,6 +198,7 @@ gui.wikishot.other_multiblock.parameter.layout=Altar layout
 gui.wikishot.other_multiblock.parameter.layout.tooltip=Switch between the classic Quicksilver-stabilised altar, the 3x3x3 core alone, or the core with surrounding pedestals
 gui.wikishot.other_multiblock.layout.classic_quicksilver=Classic Quicksilver altar
 gui.wikishot.other_multiblock.layout.core_activated=Core altar only (3x3x3)
+gui.wikishot.other_multiblock.layout.core_unformed=Core altar before the wand (unformed)
 gui.wikishot.other_multiblock.layout.core_with_pedestals=Core altar + pedestals
 gui.wikishot.other_multiblock.parameter.furnace=Furnace setup
 gui.wikishot.other_multiblock.parameter.furnace.tooltip=Switch between the furnace topped with 5 or 1 Arcane Alembics, or the standalone lit/idle furnace
