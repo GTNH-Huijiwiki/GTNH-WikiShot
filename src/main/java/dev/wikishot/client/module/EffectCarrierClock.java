@@ -31,6 +31,7 @@ final class EffectCarrierClock {
     private static final String NANO_FORGE = "gregtech.common.tileentities.render.RenderingTileEntityNanoForge";
     private static final String FORGE_OF_GODS = "tectech.thing.block.TileEntityForgeOfGods";
     private static final String EYE_OF_HARMONY = "tectech.thing.block.TileEntityEyeOfHarmony";
+    private static final String QUANTUM_BRIDGE = "appeng.tile.qnb.TileQuantumBridge";
     private static final String ELEVATOR_CABLE = "gtnhintergalactic.tile.TileEntitySpaceElevatorCable";
     private static final float NANO_FORGE_START_SECONDS = 40.0F;
     /** How far below its parked height the climber goes: down to just above the tower, inside the picture. */
@@ -47,6 +48,11 @@ final class EffectCarrierClock {
         // Renderers that ask the level's own record rather than the world, for the same moment.
         world.getWorldInfo()
             .incrementTotalWorldTime(RenderClock.worldTime());
+        try {
+            quantumBridges(world, tiles);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            WikiShot.LOG.warn("Quantum bridge state not applied: {}", failure.toString());
+        }
         for (TileEntity tile : tiles) {
             String name = tile.getClass()
                 .getName();
@@ -55,9 +61,50 @@ final class EffectCarrierClock {
                 else if (FORGE_OF_GODS.equals(name)) set(tile, "lastColorUpdateTime", 0L);
                 else if (EYE_OF_HARMONY.equals(name)) eyeOfHarmony(tile);
                 else if (ELEVATOR_CABLE.equals(name)) climber(tile);
+                else if (DraconicReactorEffects.CORE.equals(name) || DraconicReactorEffects.isPart(tile)) {
+                    DraconicReactorEffects.advance(tile);
+                }
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 WikiShot.LOG.warn("Effect clock not applied, this picture may differ between runs: {}", name, failure);
             }
+        }
+    }
+
+    /**
+     * A quantum bridge keeps its formed and powered flags only in memory, so a copy of the world has them unset.
+     * Bridges whose block data is 1 are restored to what the cluster calculator gives them: the side number in the
+     * 3x3 layout, the corner flag on the four corners, and the powered flag.
+     */
+    private static void quantumBridges(World world, List<TileEntity> tiles) throws ReflectiveOperationException {
+        List<TileEntity> bridges = new ArrayList<>();
+        for (TileEntity tile : tiles) {
+            if (QUANTUM_BRIDGE.equals(
+                tile.getClass()
+                    .getName())
+                && world.getBlockMetadata(tile.xCoord, tile.yCoord, tile.zCoord) == 1) {
+                bridges.add(tile);
+            }
+        }
+        if (bridges.isEmpty()) return;
+        int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
+        for (TileEntity tile : bridges) {
+            minX = Math.min(minX, tile.xCoord);
+            minY = Math.min(minY, tile.yCoord);
+            minZ = Math.min(minZ, tile.zCoord);
+            maxX = Math.max(maxX, tile.xCoord);
+            maxY = Math.max(maxY, tile.yCoord);
+            maxZ = Math.max(maxZ, tile.zCoord);
+        }
+        int sizeY = maxY - minY + 1;
+        int sizeZ = maxZ - minZ + 1;
+        for (TileEntity tile : bridges) {
+            int number = ((tile.xCoord - minX) * sizeY + (tile.yCoord - minY)) * sizeZ + (tile.zCoord - minZ) + 1;
+            int flags = number == 1 || number == 3 || number == 7 || number == 9 ? 16 | number : number;
+            Field constructed = tile.getClass()
+                .getDeclaredField("constructed");
+            constructed.setAccessible(true);
+            constructed.setByte(tile, (byte) (flags | 64));
         }
     }
 

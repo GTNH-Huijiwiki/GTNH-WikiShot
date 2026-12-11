@@ -27,8 +27,8 @@ final class OtherMultiblockSceneBuilder {
     private static final int ORIGIN_X = 0;
     private static final int ORIGIN_Y = 64;
     private static final int ORIGIN_Z = 0;
-    private static final int MAX_BLOCK_WRITES = 4096;
-    private static final int MAX_TILE_ENTITIES = 512;
+    private static final int MAX_BLOCK_WRITES = 6144;
+    private static final int MAX_TILE_ENTITIES = 4096;
     private static final double MAX_TESR_BOUNDS_MARGIN = 4.0D;
 
     private OtherMultiblockSceneBuilder() {}

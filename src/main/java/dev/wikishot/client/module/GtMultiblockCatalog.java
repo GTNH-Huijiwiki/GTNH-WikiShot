@@ -93,7 +93,7 @@ final class GtMultiblockCatalog {
             return new Scan(new ArrayList<GtMultiblockEntry>(), 0, 0, 0, 0, 0, 0, System.nanoTime() - started);
         }
         Map<Object, Integer> identitySeen = new IdentityHashMap<>();
-        Map<String, GtMultiblockEntry> bySubjectId = new LinkedHashMap<>();
+        Map<String, List<GtMultiblockEntry>> bySubjectId = new LinkedHashMap<>();
         int registrySize = access.registrySize();
         int occupied = 0;
         int constructable = 0;
@@ -110,7 +110,16 @@ final class GtMultiblockCatalog {
             }
             if (candidate == null) continue;
             occupied++;
-            if (!access.isConstructable(candidate)) continue;
+            if (!access.isConstructable(candidate)) {
+                if (isMultiblockController(candidate.getClass())) {
+                    WikiShot.LOG.info(
+                        "Multiblock controller without a structure definition: slot={}, class={}",
+                        Integer.valueOf(index),
+                        candidate.getClass()
+                            .getName());
+                }
+                continue;
+            }
             constructable++;
             if (identitySeen.containsKey(candidate)) {
                 aliasSlots++;
@@ -123,23 +132,14 @@ final class GtMultiblockCatalog {
                     failures++;
                     continue;
                 }
-                GtMultiblockEntry previous = bySubjectId.get(entry.subjectId);
-                if (previous != null) {
+                List<GtMultiblockEntry> group = bySubjectId.get(entry.subjectId);
+                if (group == null) {
+                    group = new ArrayList<>();
+                    bySubjectId.put(entry.subjectId, group);
+                } else {
                     duplicateNames++;
-                    boolean replace = isLegacy(previous.implementationClass) && !isLegacy(entry.implementationClass);
-                    GtMultiblockEntry kept = replace ? entry : previous;
-                    GtMultiblockEntry dropped = replace ? previous : entry;
-                    WikiShot.LOG.info(
-                        "Duplicate multiblock subject id: module={}, subject={}, kept={} ({}), dropped={} ({})",
-                        GtMultiblockModule.ID,
-                        entry.subjectId,
-                        Integer.valueOf(kept.registryIndex),
-                        kept.implementationClass,
-                        Integer.valueOf(dropped.registryIndex),
-                        dropped.implementationClass);
-                    if (!replace) continue;
                 }
-                bySubjectId.put(entry.subjectId, entry);
+                group.add(entry);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
                 failures++;
                 WikiShot.LOG.warn(
@@ -152,7 +152,7 @@ final class GtMultiblockCatalog {
             }
         }
         Scan scan = new Scan(
-            new ArrayList<>(bySubjectId.values()),
+            separateDuplicates(bySubjectId),
             registrySize,
             occupied,
             constructable,
@@ -165,11 +165,56 @@ final class GtMultiblockCatalog {
     }
 
     /**
+     * Keeps every controller. When several share a machine name, the current one keeps the plain subject id and the
+     * others get a suffix: {@code .legacy} for a controller GregTech marks as superseded, {@code .slot<index>} for
+     * any other duplicate. The current one is the non-legacy controller in the lowest registry slot.
+     */
+    private static List<GtMultiblockEntry> separateDuplicates(Map<String, List<GtMultiblockEntry>> groups) {
+        List<GtMultiblockEntry> out = new ArrayList<>();
+        for (List<GtMultiblockEntry> group : groups.values()) {
+            GtMultiblockEntry primary = group.get(0);
+            for (GtMultiblockEntry candidate : group) {
+                if (isLegacy(primary.implementationClass) && !isLegacy(candidate.implementationClass)) {
+                    primary = candidate;
+                }
+            }
+            out.add(primary);
+            for (GtMultiblockEntry other : group) {
+                if (other == primary) continue;
+                String suffix = isLegacy(other.implementationClass) ? ".legacy" : "";
+                boolean taken = false;
+                for (GtMultiblockEntry listed : out) {
+                    if (listed.subjectId.equals(other.subjectId + suffix)) taken = true;
+                }
+                if (suffix.isEmpty() || taken) suffix = suffix + ".slot" + other.registryIndex;
+                out.add(other.withSubjectId(other.subjectId + suffix));
+                WikiShot.LOG.info(
+                    "Duplicate multiblock subject id kept as a separate subject: module={}, subject={}, slot={} ({}), current={} ({})",
+                    GtMultiblockModule.ID,
+                    other.subjectId + suffix,
+                    Integer.valueOf(other.registryIndex),
+                    other.implementationClass,
+                    Integer.valueOf(primary.registryIndex),
+                    primary.implementationClass);
+            }
+        }
+        return out;
+    }
+
+    /**
      * When GregTech reworks a machine's structure it keeps the old controller registered, so that machines already
      * built in a world keep working, and registers the new one under the same internal name. The old one is the one
      * to leave out: its structure is not what the machine is built as any more. It may sit in the lower or the higher
      * registry slot, and its class name is what says which it is.
      */
+    private static boolean isMultiblockController(Class<?> type) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            if (current.getName()
+                .equals("gregtech.api.metatileentity.implementations.MTEMultiBlockBase")) return true;
+        }
+        return false;
+    }
+
     private static boolean isLegacy(String implementationClass) {
         return implementationClass.endsWith("Legacy");
     }

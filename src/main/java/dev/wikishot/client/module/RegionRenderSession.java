@@ -819,6 +819,11 @@ final class RegionRenderSession implements RenderSubjectSession {
                             tileEntity.yCoord - scene.contentMinimumY(),
                             tileEntity.zCoord - scene.contentMinimumZ(),
                             0.0F);
+                        DraconicReactorEffects.drawBeam(
+                            tileEntity,
+                            tileEntity.xCoord - scene.contentMinimumX() + 0.5D,
+                            tileEntity.yCoord - scene.contentMinimumY() + 0.5D,
+                            tileEntity.zCoord - scene.contentMinimumZ() + 0.5D);
                     }
                     rendered++;
                 } catch (RuntimeException | LinkageError failure) {

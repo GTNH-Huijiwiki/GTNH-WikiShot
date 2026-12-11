@@ -35,6 +35,7 @@ final class ThaumcraftMultiblockDefinitions {
     static final String LAYOUT_CLASSIC_QUICKSILVER = "classic_quicksilver";
     static final String LAYOUT_CORE_ACTIVATED = "core_activated";
     static final String LAYOUT_CORE_WITH_PEDESTALS = "core_with_pedestals";
+    static final String LAYOUT_CORE_UNFORMED = "core_unformed";
     static final String FURNACE_WITH_5_ALEMBICS = "with_alembics_5";
     static final String FURNACE_WITH_1_ALEMBIC = "with_alembics_1";
     static final String FURNACE_LIT = "furnace_lit";
@@ -658,29 +659,33 @@ final class ThaumcraftMultiblockDefinitions {
 
         @Override
         public List<SubjectParameter> parameters() {
+            // The default is the bare core: the 3x3x3 altar every player builds. The decorated layouts are options.
             List<SubjectParameterOption> options = Arrays.asList(
-                new SubjectParameterOption(
-                    LAYOUT_CLASSIC_QUICKSILVER,
-                    I18n.format("gui.wikishot.other_multiblock.layout.classic_quicksilver")),
                 new SubjectParameterOption(
                     LAYOUT_CORE_ACTIVATED,
                     I18n.format("gui.wikishot.other_multiblock.layout.core_activated")),
                 new SubjectParameterOption(
+                    LAYOUT_CORE_UNFORMED,
+                    I18n.format("gui.wikishot.other_multiblock.layout.core_unformed")),
+                new SubjectParameterOption(
                     LAYOUT_CORE_WITH_PEDESTALS,
-                    I18n.format("gui.wikishot.other_multiblock.layout.core_with_pedestals")));
+                    I18n.format("gui.wikishot.other_multiblock.layout.core_with_pedestals")),
+                new SubjectParameterOption(
+                    LAYOUT_CLASSIC_QUICKSILVER,
+                    I18n.format("gui.wikishot.other_multiblock.layout.classic_quicksilver")));
             return Collections.singletonList(
                 SubjectParameter.enumeration(
                     PARAM_LAYOUT,
                     I18n.format("gui.wikishot.other_multiblock.parameter.layout"),
                     I18n.format("gui.wikishot.other_multiblock.parameter.layout.tooltip"),
                     options,
-                    LAYOUT_CLASSIC_QUICKSILVER));
+                    LAYOUT_CORE_ACTIVATED));
         }
 
         @Override
         public void build(World world, BlockPosition origin, Map<String, String> parameters, List<String> debugLines) {
             Access tc = Access.requireThaumcraft();
-            String layout = parameters.getOrDefault(PARAM_LAYOUT, LAYOUT_CLASSIC_QUICKSILVER);
+            String layout = parameters.getOrDefault(PARAM_LAYOUT, LAYOUT_CORE_ACTIVATED);
             int ox = origin.x;
             int oy = origin.y + 1;
             int oz = origin.z;
@@ -703,6 +708,11 @@ final class ThaumcraftMultiblockDefinitions {
             world.setBlock(cx, cy, cz, tc.blockStoneDevice, 1, 3);
             world.setBlock(cx, cy + 2, cz, tc.blockStoneDevice, 2, 3);
 
+            if (LAYOUT_CORE_UNFORMED.equals(layout)) {
+                // The blocks as a player places them, before the wand turns them into an altar.
+                debugLines.add("Layout: core before the wand is used");
+                return;
+            }
             boolean fits = tc.invokeFit("fitInfusionAltar", world, ox, oy, oz);
             tc.invokeReplace("replaceInfusionAltar", world, ox, oy, oz);
             if (LAYOUT_CORE_ACTIVATED.equals(layout)) {

@@ -836,6 +836,21 @@ final class GtMultiblockParameterStore {
             }
         });
 
+        if (variants.length == 1) {
+            // Some machines read the stack size only in construct. If survival gave one picture for every size but
+            // construct gives several, the size variants are real and construct is the protocol that shows them.
+            MultiblockConstructionDriver.setConstructOnly(entry.subjectId, true);
+            int[] viaConstruct = sweep(source, entry, deadline, new SweepAxis() {
+
+                @Override
+                public MultiblockStructureParameters at(int candidate) {
+                    return new MultiblockStructureParameters(candidate, Collections.<String, Integer>emptyMap());
+                }
+            }, CONSTRUCT_PROBE_LIMIT);
+            if (viaConstruct.length > 1) variants = viaConstruct;
+            else MultiblockConstructionDriver.setConstructOnly(entry.subjectId, false);
+        }
+
         ChannelMeasurement blockRendererChannels = channelsFromConstructableData(entry);
         Map<String, int[]> channels = blockRendererChannels == null ? null : blockRendererChannels.tiers;
         Map<String, Map<Integer, String>> channelTierLabels = blockRendererChannels == null
@@ -1189,10 +1204,17 @@ final class GtMultiblockParameterStore {
      * would stop before reaching the value that mattered. The only cut-off now is the shared time budget.
      * </p>
      */
+    /** The most rack slices, tiers or lengths any machine is known to take through its stack size. */
+    private static final int CONSTRUCT_PROBE_LIMIT = 12;
+
     private static int[] sweep(World source, GtMultiblockEntry entry, long deadline, SweepAxis axis) {
+        return sweep(source, entry, deadline, axis, MAX_PROBE_VALUE);
+    }
+
+    private static int[] sweep(World source, GtMultiblockEntry entry, long deadline, SweepAxis axis, int limit) {
         List<Integer> distinct = new ArrayList<>();
         List<Long> fingerprints = new ArrayList<>();
-        for (int candidate = 1; candidate <= MAX_PROBE_VALUE; candidate++) {
+        for (int candidate = 1; candidate <= limit; candidate++) {
             long fingerprint = MultiblockConstructionDriver.probeFingerprint(source, entry, axis.at(candidate));
             if (fingerprint != 0L && !fingerprints.contains(Long.valueOf(fingerprint))) {
                 fingerprints.add(Long.valueOf(fingerprint));

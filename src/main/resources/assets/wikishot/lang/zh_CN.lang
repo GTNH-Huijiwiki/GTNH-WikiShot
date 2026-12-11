@@ -192,6 +192,7 @@ gui.wikishot.other_multiblock.parameter.layout=祭坛布局
 gui.wikishot.other_multiblock.parameter.layout.tooltip=切换经典水银块稳压祭坛、仅核心祭坛 (3x3x3) 或核心祭坛加周围奥术基座
 gui.wikishot.other_multiblock.layout.classic_quicksilver=经典水银块祭坛
 gui.wikishot.other_multiblock.layout.core_activated=仅核心祭坛 (3x3x3)
+gui.wikishot.other_multiblock.layout.core_unformed=核心祭坛（未成型）
 gui.wikishot.other_multiblock.layout.core_with_pedestals=核心祭坛 + 周围基座
 gui.wikishot.other_multiblock.parameter.furnace=炉体组合
 gui.wikishot.other_multiblock.parameter.furnace.tooltip=切换叠放 5 层/1 层奥术蒸馏器，或单独渲染点燃/未点燃的炼金炉

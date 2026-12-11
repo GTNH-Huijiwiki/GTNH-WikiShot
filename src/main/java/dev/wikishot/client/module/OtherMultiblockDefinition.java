@@ -61,4 +61,9 @@ interface OtherMultiblockDefinition {
      * synthetic node entry from a mod's static location table.
      */
     default void cleanupAfterFreeze() {}
+
+    /** Whether a picture of this build may show movement, so that an export looks for it and writes an animation. */
+    default boolean showsRunning(Map<String, String> parameterValues) {
+        return true;
+    }
 }

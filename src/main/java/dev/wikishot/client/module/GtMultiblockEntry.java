@@ -63,6 +63,19 @@ final class GtMultiblockEntry {
             .equals(implementationClass) ? candidate : null;
     }
 
+    /** The same controller under another subject id, used when two controllers share a machine name. */
+    GtMultiblockEntry withSubjectId(String newSubjectId) {
+        return new GtMultiblockEntry(
+            newSubjectId,
+            registryIndex,
+            metaName,
+            localizedName,
+            implementationClass,
+            survivalCapable,
+            previewModifier,
+            searchAliases);
+    }
+
     String displayName() {
         return localizedName.isEmpty() ? metaName : localizedName;
     }
