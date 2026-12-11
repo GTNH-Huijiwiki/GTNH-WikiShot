@@ -754,6 +754,15 @@ final class ModStructureDefinitions {
                             set(w, x + dx, y + 3, z + dz, Blocks.wooden_slab, 0);
                         }
                     }
+                    // The centre must stay a plain block. Block data: 1 entrance, 2 swarmer, 3 fan, 4 heater,
+                    // 5 hygroregulator, 6 stabiliser, 7 sieve. The entrance faces the viewer (south).
+                    set(w, x, y, z + 1, alveary, 1);
+                    set(w, x, y + 2, z, alveary, 2);
+                    set(w, x - 1, y + 1, z, alveary, 3);
+                    set(w, x + 1, y + 1, z, alveary, 4);
+                    set(w, x - 1, y, z - 1, alveary, 5);
+                    set(w, x + 1, y, z - 1, alveary, 6);
+                    set(w, x, y, z - 1, alveary, 7);
                 }));
 
         // Draconic Evolution reactor: four stabilizers on the horizontal axes and an energy injector above and below,
@@ -819,7 +828,8 @@ final class ModStructureDefinitions {
                 "ic2.core.block.reactor.tileentity.TileEntityNuclearReactorElectric",
                 Arrays.asList("nuclear reactor", "reactor chamber"),
                 new String[] { "IC2:blockGenerator", "IC2:blockReactorChamber" },
-                (w, x, y, z, d) -> set(w, x, y, z, require("IC2:blockGenerator"), 5)).withLargest((w, x, y, z, d) -> {
+                (w, x, y, z, d) -> {
+                    // The reactor with a chamber on each of its six sides, the most a reactor can have.
                     Block generator = require("IC2:blockGenerator");
                     Block chamber = require("IC2:blockReactorChamber");
                     set(w, x, y, z, generator, 5);
