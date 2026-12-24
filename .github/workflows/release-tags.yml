@@ -1,14 +1,77 @@
-
+# 发布入口。
+#
+# 手动发布：Actions 页面选本工作流，点 Run workflow。版本号留空时取最新版本的末位加一，
+# 流程会打标签，再以该标签重新触发本工作流完成构建和发布。
+# 也可以直接推送标签，效果相同。
 name: Release tagged build
 
 on:
   push:
     tags: [ '*' ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号，如 1.2.3 或 1.2.3-pre。留空时取最新版本的末位加一'
+        required: false
+        default: ''
+      dry_run:
+        description: '只检查版本号，不打标签也不发布'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
+  tag:
+    name: 打标签
+    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: 确定版本号、打标签并触发构建
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]]; then
+            echo "::error::只能从 $DEFAULT_BRANCH 分支发布"; exit 1
+          fi
+          released=$(git tag --points-at HEAD | grep -E '^[0-9]+\.[0-9]+\.[0-9]+' || true)
+          if [[ -z "$VERSION" ]]; then
+            if [[ -n "$released" ]]; then
+              echo "::error::当前提交已经发布为 $(echo $released)，没有新内容"; exit 1
+            fi
+            latest=$(git tag | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+            if [[ -z "$latest" ]]; then
+              echo "::error::还没有任何版本标签，请填写版本号"; exit 1
+            fi
+            VERSION="${latest%.*}.$(( ${latest##*.} + 1 ))"
+          fi
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-pre)?$ ]]; then
+            echo "::error::版本号应形如 1.2.3 或 1.2.3-pre"; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$VERSION" > /dev/null; then
+            echo "::error::标签 $VERSION 已存在"; exit 1
+          fi
+          echo "版本号 $VERSION，提交 $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "仅检查，未打标签" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          git tag "$VERSION"
+          git push origin "refs/tags/$VERSION"
+          # GITHUB_TOKEN 推送的标签不会触发 push 事件，这里显式触发一次
+          gh workflow run release-tags.yml --ref "$VERSION"
+          echo "已触发构建，发布结果见本工作流的下一条运行记录" | tee -a "$GITHUB_STEP_SUMMARY"
+
   release-tags:
+    if: github.ref_type == 'tag'
     uses: GTNewHorizons/GTNH-Actions-Workflows/.github/workflows/release-tags.yml@master
     secrets: inherit
